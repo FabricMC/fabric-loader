@@ -33,7 +33,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Consumer;
-import java.util.stream.Collectors;
+import java.util.function.Function;
 
 import org.jetbrains.annotations.VisibleForTesting;
 import org.objectweb.asm.Opcodes;
@@ -46,6 +46,7 @@ import net.fabricmc.loader.api.MappingResolver;
 import net.fabricmc.loader.api.ModContainer;
 import net.fabricmc.loader.api.ObjectShare;
 import net.fabricmc.loader.api.entrypoint.EntrypointContainer;
+import net.fabricmc.loader.api.metadata.ProvidedMod;
 import net.fabricmc.loader.impl.discovery.ArgumentModCandidateFinder;
 import net.fabricmc.loader.impl.discovery.ClasspathModCandidateFinder;
 import net.fabricmc.loader.impl.discovery.DirectoryModCandidateFinder;
@@ -53,6 +54,7 @@ import net.fabricmc.loader.impl.discovery.ModCandidateImpl;
 import net.fabricmc.loader.impl.discovery.ModDiscoverer;
 import net.fabricmc.loader.impl.discovery.ModResolutionException;
 import net.fabricmc.loader.impl.discovery.ModResolver;
+import net.fabricmc.loader.impl.discovery.ModResolver.ResolutionContext;
 import net.fabricmc.loader.impl.discovery.RuntimeModRemapper;
 import net.fabricmc.loader.impl.entrypoint.EntrypointStorage;
 import net.fabricmc.loader.impl.game.GameProvider;
@@ -65,7 +67,12 @@ import net.fabricmc.loader.impl.metadata.LoaderModMetadata;
 import net.fabricmc.loader.impl.metadata.VersionOverrides;
 import net.fabricmc.loader.impl.util.DefaultLanguageAdapter;
 import net.fabricmc.loader.impl.util.ExceptionUtil;
+import net.fabricmc.loader.impl.util.Expression;
+import net.fabricmc.loader.impl.util.Expression.DynamicFunction;
+import net.fabricmc.loader.impl.util.Expression.ExpressionEvaluateException;
+import net.fabricmc.loader.impl.util.ExpressionFunctions;
 import net.fabricmc.loader.impl.util.LoaderUtil;
+import net.fabricmc.loader.impl.util.StringUtil;
 import net.fabricmc.loader.impl.util.SystemProperties;
 import net.fabricmc.loader.impl.util.log.Log;
 import net.fabricmc.loader.impl.util.log.LogCategory;
@@ -84,8 +91,9 @@ public final class FabricLoaderImpl extends net.fabricmc.loader.FabricLoader {
 	public static final String REMAPPED_JARS_DIR_NAME = "remappedJars"; // relative to cache dir
 	private static final String TMP_DIR_NAME = "tmp"; // relative to cache dir
 
+	private static final String EXTENSION_ENTRY_POINT = "extension";
+
 	protected final Map<String, ModContainerImpl> modMap = new HashMap<>();
-	private List<ModCandidateImpl> modCandidates;
 	protected List<ModContainerImpl> mods = new ArrayList<>();
 
 	private final Map<String, LanguageAdapter> adapterMap = new HashMap<>();
@@ -104,7 +112,14 @@ public final class FabricLoaderImpl extends net.fabricmc.loader.FabricLoader {
 	private Path configDir;
 	private DependencyOverrides dependencyOverrides;
 
+	private ModDiscoverer discoverer;
+	private final Map<String, DynamicFunction> expressionFunctions = new HashMap<>();
+
 	private FabricLoaderImpl() { }
+
+	boolean isFrozen() {
+		return frozen;
+	}
 
 	/**
 	 * Freeze the FabricLoader, preventing additional mods from being loaded.
@@ -115,6 +130,8 @@ public final class FabricLoaderImpl extends net.fabricmc.loader.FabricLoader {
 		}
 
 		frozen = true;
+		discoverer = null;
+		ExpressionFunctions.registerLate(expressionFunctions);
 		finishModLoading();
 	}
 
@@ -196,6 +213,40 @@ public final class FabricLoaderImpl extends net.fabricmc.loader.FabricLoader {
 		return getConfigDir().toFile();
 	}
 
+	ModDiscoverer getDiscoverer() {
+		return discoverer;
+	}
+
+	public Map<String, DynamicFunction> getExpressionFunctions() {
+		return expressionFunctions;
+	}
+
+	public boolean isDisabled(Expression condition, boolean allowPartial,
+			String name, String modId) {
+		return isDisabled(condition, allowPartial, expressionFunctions, name, modId);
+	}
+
+	public static boolean isDisabled(Expression condition, boolean allowPartial, Map<String, DynamicFunction> expressionFunctions,
+			String name, String modId) {
+		if (condition == null) return false;
+
+		try {
+			if (allowPartial) {
+				Object res = condition.evaluate(expressionFunctions);
+				if (res == null) return false;
+				if (!(res instanceof Boolean)) throw new ExpressionEvaluateException("non-boolean value");
+
+				return (boolean) res;
+			} else {
+				return condition.evaluateBoolean(expressionFunctions);
+			}
+		} catch (ExpressionEvaluateException e) {
+			throw new FormattedException(StringUtil.capitalize(name)+" config condition evaluation failed",
+					"The mod "+modId+" supplied a "+name+" config condition that couldn't be evaluated",
+					e);
+		}
+	}
+
 	public void load() {
 		if (provider == null) throw new IllegalStateException("game provider not set");
 		if (frozen) throw new IllegalStateException("Frozen - cannot load additional mods!");
@@ -212,19 +263,21 @@ public final class FabricLoaderImpl extends net.fabricmc.loader.FabricLoader {
 	}
 
 	private void setup() throws ModResolutionException {
+		adapterMap.put("default", DefaultLanguageAdapter.INSTANCE);
+
 		boolean remapRegularMods = isDevelopmentEnvironment();
 		VersionOverrides versionOverrides = new VersionOverrides();
 		DependencyOverrides depOverrides = dependencyOverrides = new DependencyOverrides(configDir);
 
 		// discover mods
 
-		ModDiscoverer discoverer = new ModDiscoverer(versionOverrides, depOverrides);
+		discoverer = new ModDiscoverer(getEnvironmentType(), expressionFunctions, versionOverrides, depOverrides);
 		discoverer.addCandidateFinder(new ClasspathModCandidateFinder());
 		discoverer.addCandidateFinder(new DirectoryModCandidateFinder(getModsDirectory0(), remapRegularMods));
 		discoverer.addCandidateFinder(new ArgumentModCandidateFinder(remapRegularMods));
 
 		Map<String, Set<ModCandidateImpl>> envDisabledMods = new HashMap<>();
-		modCandidates = discoverer.discoverMods(this, envDisabledMods);
+		List<ModCandidateImpl> candidates = discoverer.discoverMods(this, envDisabledMods);
 
 		// dump version and dependency overrides info
 
@@ -238,65 +291,86 @@ public final class FabricLoaderImpl extends net.fabricmc.loader.FabricLoader {
 
 		// resolve mods
 
-		modCandidates = ModResolver.resolve(modCandidates, getEnvironmentType(), envDisabledMods);
+		ResolutionContext context = new ResolutionContext(candidates, getEnvironmentType(), expressionFunctions, envDisabledMods, this::addMods);
+		ModResolver.resolve(context);
 
-		dumpModList(modCandidates);
+		// sort mods alphabetical
+
+		mods.sort(Comparator.comparing(ModContainerImpl::getId));
+
+		dumpModList(mods);
 		dumpNonFabricMods(discoverer.getNonFabricMods());
 
+		// final sort (may be non-alphabetic)
+
+		sortMods(mods, ModContainerImpl::getId);
+	}
+
+	private void addMods(List<ModCandidateImpl> mods, String phase, ResolutionContext context) {
 		Path cacheDir = gameDir.resolve(CACHE_DIR_NAME);
 		Path outputdir = cacheDir.resolve(PROCESSED_MODS_DIR_NAME);
 
 		// runtime mod remapping
 
-		if (remapRegularMods) {
+		if (isDevelopmentEnvironment()) {
 			if (System.getProperty(SystemProperties.REMAP_CLASSPATH_FILE) == null) {
-				MappingConfiguration config = FabricLauncherBase.getLauncher().getMappingConfiguration();
-
-				if (!config.getRuntimeNamespace().equals(config.getDefaultModDistributionNamespace())) {
-					Log.warn(LogCategory.MOD_REMAP, "Runtime mod remapping disabled due to no fabric.remapClasspathFile being specified. You may need to update loom.");
-				}
+				Log.warn(LogCategory.MOD_REMAP, "Runtime mod remapping disabled due to no fabric.remapClasspathFile being specified. You may need to update loom.");
 			} else {
-				RuntimeModRemapper.remap(modCandidates, cacheDir.resolve(TMP_DIR_NAME), outputdir);
+				RuntimeModRemapper.remap(mods, context.getMods(), cacheDir.resolve(TMP_DIR_NAME), outputdir, getEnvironmentType(), expressionFunctions);
 			}
 		}
 
+		sortMods(mods, ModCandidateImpl::getId);
+
+		// add mods
+
+		List<ModContainerImpl> createdMods = new ArrayList<>(mods.size());
+
+		for (ModCandidateImpl candidate : mods) {
+			// prepare nio compatible path
+			if (!candidate.hasPath() && !candidate.isBuiltin()) {
+				try {
+					candidate.setPaths(Collections.singletonList(candidate.copyToDir(outputdir, false)));
+				} catch (IOException e) {
+					throw new RuntimeException("Error extracting mod "+candidate, e);
+				}
+			}
+
+			// create mod container
+			ModContainerImpl mod = addMod(candidate);
+			createdMods.add(mod);
+
+			// add mod to classpath
+			if (!mod.getId().equals(MOD_ID) && !mod.getMetadata().getType().equals("builtin")) {
+				for (Path path : mod.getCodeSourcePaths()) {
+					FabricLauncherBase.getLauncher().addToClassPath(path);
+				}
+			}
+		}
+	}
+
+	private <T> void sortMods(List<T> mods, Function<T, String> idGetter) {
 		// shuffle mods in-dev to reduce the risk of false order reliance, apply late load requests
 
 		if (isDevelopmentEnvironment() && !SystemProperties.isSet(SystemProperties.DEBUG_DISABLE_MOD_SHUFFLE)) {
-			Collections.shuffle(modCandidates);
+			Collections.shuffle(mods);
 		}
 
 		String modsToLoadLate = System.getProperty(SystemProperties.DEBUG_LOAD_LATE);
 
 		if (modsToLoadLate != null) {
 			for (String modId : modsToLoadLate.split(",")) {
-				for (Iterator<ModCandidateImpl> it = modCandidates.iterator(); it.hasNext(); ) {
-					ModCandidateImpl mod = it.next();
+				for (Iterator<T> it = mods.iterator(); it.hasNext(); ) {
+					T mod = it.next();
 
-					if (mod.getId().equals(modId)) {
+					if (idGetter.apply(mod).equals(modId)) {
 						it.remove();
-						modCandidates.add(mod);
+						mods.add(mod);
 						break;
 					}
 				}
 			}
 		}
-
-		// add mods
-
-		for (ModCandidateImpl mod : modCandidates) {
-			if (!mod.hasPath() && !mod.isBuiltin()) {
-				try {
-					mod.setPaths(Collections.singletonList(mod.copyToDir(outputdir, false)));
-				} catch (IOException e) {
-					throw new RuntimeException("Error extracting mod "+mod, e);
-				}
-			}
-
-			addMod(mod);
-		}
-
-		modCandidates = null;
 	}
 
 	@VisibleForTesting
@@ -312,13 +386,21 @@ public final class FabricLoaderImpl extends net.fabricmc.loader.FabricLoader {
 		Log.warn(LogCategory.GENERAL, "Found %d non-fabric mod%s:%s", modsCount, modsCount != 1 ? "s" : "", outputText);
 	}
 
-	private void dumpModList(List<ModCandidateImpl> mods) {
+	private void finishModLoading() {
+		setupLanguageAdapters();
+		setupMods();
+	}
+
+	private void dumpModList(List<? extends ModContainer> mods) {
 		StringBuilder modListText = new StringBuilder();
 
 		boolean[] lastItemOfNestLevel = new boolean[mods.size()];
-		List<ModCandidateImpl> topLevelMods = mods.stream()
-				.filter(mod -> mod.getParentMods().isEmpty())
-				.collect(Collectors.toList());
+		List<ModContainer> topLevelMods = new ArrayList<>();
+
+		for (ModContainer mod : mods) {
+			if (!mod.getContainingMod().isPresent()) topLevelMods.add(mod);
+		}
+
 		int topLevelModsCount = topLevelMods.size();
 
 		for (int i = 0; i < topLevelModsCount; i++) {
@@ -333,7 +415,7 @@ public final class FabricLoaderImpl extends net.fabricmc.loader.FabricLoader {
 		Log.info(LogCategory.GENERAL, "Loading %d mod%s:%n%s", modsCount, modsCount != 1 ? "s" : "", modListText);
 	}
 
-	private void dumpModList0(ModCandidateImpl mod, StringBuilder log, int nestLevel, boolean[] lastItemOfNestLevel) {
+	private void dumpModList0(ModContainer mod, StringBuilder log, int nestLevel, boolean[] lastItemOfNestLevel) {
 		if (log.length() > 0) log.append('\n');
 
 		for (int depth = 0; depth < nestLevel; depth++) {
@@ -343,16 +425,21 @@ public final class FabricLoaderImpl extends net.fabricmc.loader.FabricLoader {
 		log.append(nestLevel == 0 ? "\t" : "  ");
 		log.append(nestLevel == 0 ? "-" : lastItemOfNestLevel[nestLevel] ? " \\--" : " |--");
 		log.append(' ');
-		log.append(mod.getId());
+		log.append(mod.getMetadata().getId());
 		log.append(' ');
-		log.append(mod.getVersion().getFriendlyString());
+		log.append(mod.getMetadata().getVersion().getFriendlyString());
 
-		List<ModCandidateImpl> nestedMods = new ArrayList<>(mod.getNestedMods());
-		nestedMods.sort(Comparator.comparing(nestedMod -> nestedMod.getMetadata().getId()));
+		Collection<ModContainer> nestedMods = mod.getContainedMods();
 
 		if (!nestedMods.isEmpty()) {
-			Iterator<ModCandidateImpl> iterator = nestedMods.iterator();
-			ModCandidateImpl nestedMod;
+			if (nestedMods.size() > 1) {
+				List<ModContainer> sortedNestedMods = new ArrayList<>(nestedMods);
+				sortedNestedMods.sort(Comparator.comparing(nestedMod -> nestedMod.getMetadata().getId()));
+				nestedMods = sortedNestedMods;
+			}
+
+			Iterator<ModContainer> iterator = nestedMods.iterator();
+			ModContainer nestedMod;
 			boolean lastItem;
 
 			while (iterator.hasNext()) {
@@ -366,21 +453,6 @@ public final class FabricLoaderImpl extends net.fabricmc.loader.FabricLoader {
 				if (lastItem) lastItemOfNestLevel[nestLevel+1] = false;
 			}
 		}
-	}
-
-	private void finishModLoading() {
-		// add mods to classpath
-		// TODO: This can probably be made safer, but that's a long-term goal
-		for (ModContainerImpl mod : mods) {
-			if (!mod.getMetadata().getId().equals(MOD_ID) && !mod.getMetadata().getType().equals("builtin")) {
-				for (Path path : mod.getCodeSourcePaths()) {
-					FabricLauncherBase.getLauncher().addToClassPath(path);
-				}
-			}
-		}
-
-		setupLanguageAdapters();
-		setupMods();
 	}
 
 	public boolean hasEntrypoints(String key) {
@@ -444,19 +516,13 @@ public final class FabricLoaderImpl extends net.fabricmc.loader.FabricLoader {
 		return objectShare;
 	}
 
-	public ModCandidateImpl getModCandidate(String id) {
-		if (modCandidates == null) return null;
-
-		for (ModCandidateImpl mod : modCandidates) {
-			if (mod.getId().equals(id)) return mod;
-		}
-
-		return null;
+	@Override
+	public Optional<ModContainer> getModContainer(String id) {
+		return Optional.ofNullable(modMap.get(id));
 	}
 
-	@Override
-	public Optional<net.fabricmc.loader.api.ModContainer> getModContainer(String id) {
-		return Optional.ofNullable(modMap.get(id));
+	public ModContainerImpl getModInternal(String id) {
+		return modMap.get(id);
 	}
 
 	@Override
@@ -478,22 +544,26 @@ public final class FabricLoaderImpl extends net.fabricmc.loader.FabricLoader {
 		return FabricLauncherBase.getLauncher().isDevelopment();
 	}
 
-	private void addMod(ModCandidateImpl candidate) throws ModResolutionException {
+	private ModContainerImpl addMod(ModCandidateImpl candidate) {
 		ModContainerImpl container = new ModContainerImpl(candidate);
 		mods.add(container);
 		modMap.put(candidate.getId(), container);
 
-		for (String provides : candidate.getProvides()) {
-			modMap.put(provides, container);
+		for (ProvidedMod mod : candidate.getAdditionallyProvidedMods()) {
+			if (mod.isExclusive()) {
+				modMap.put(mod.getId(), container);
+			} else {
+				modMap.putIfAbsent(mod.getId(), container);
+			}
 		}
+
+		return container;
 	}
 
 	private void setupLanguageAdapters() {
-		adapterMap.put("default", DefaultLanguageAdapter.INSTANCE);
-
 		for (ModContainerImpl mod : mods) {
 			// add language adapters
-			for (Map.Entry<String, String> laEntry : mod.getInfo().getLanguageAdapterDefinitions().entrySet()) {
+			for (Map.Entry<String, String> laEntry : mod.getMetadata().getLanguageAdapterDefinitions().entrySet()) {
 				if (adapterMap.containsKey(laEntry.getKey())) {
 					throw new RuntimeException("Duplicate language adapter key: " + laEntry.getKey() + "! (" + laEntry.getValue() + ", " + adapterMap.get(laEntry.getKey()).getClass().getName() + ")");
 				}
@@ -510,37 +580,44 @@ public final class FabricLoaderImpl extends net.fabricmc.loader.FabricLoader {
 	private void setupMods() {
 		for (ModContainerImpl mod : mods) {
 			try {
-				for (String in : mod.getInfo().getOldInitializers()) {
-					String adapter = mod.getInfo().getOldStyleLanguageAdapter();
+				for (String in : mod.getMetadata().getOldInitializers()) {
+					String adapter = mod.getMetadata().getOldStyleLanguageAdapter();
 					entrypointStorage.addDeprecated(mod, adapter, in);
 				}
 
-				for (String key : mod.getInfo().getEntrypointKeys()) {
-					for (EntrypointMetadata in : mod.getInfo().getEntrypoints(key)) {
+				for (String key : mod.getMetadata().getEntrypointKeys()) {
+					if (key.equals(EXTENSION_ENTRY_POINT)) continue;
+
+					for (EntrypointMetadata in : mod.getMetadata().getEntrypoints(key)) {
+						if (isDisabled(in.getCondition(), false, "entrypoint", mod.getId())) continue;
+
 						entrypointStorage.add(mod, key, in, adapterMap);
 					}
 				}
 			} catch (Exception e) {
-				throw new RuntimeException(String.format("Failed to setup mod %s (%s)", mod.getInfo().getName(), mod.getOrigin()), e);
+				throw new RuntimeException(String.format("Failed to setup mod %s (%s)", mod.getMetadata().getName(), mod.getOrigin()), e);
 			}
 		}
 	}
 
 	public void loadClassTweakers() {
 		ClassTweakerReader ctReader = ClassTweakerReader.create(classTweaker);
+		String runtimeNs = FabricLauncherBase.getLauncher().getMappingConfiguration().getRuntimeNamespace();
 
-		for (net.fabricmc.loader.api.ModContainer modContainer : getAllMods()) {
+		for (ModContainer modContainer : mods) {
 			LoaderModMetadata modMetadata = (LoaderModMetadata) modContainer.getMetadata();
-			String location = modMetadata.getClassTweaker();
-			if (location == null) continue;
+			Collection<String> classTweakers = modMetadata.getClassTweakers(getEnvironmentType(), expressionFunctions);
+			if (classTweakers.isEmpty()) continue;
 
-			Path path = modContainer.findPath(location).orElse(null);
-			if (path == null) throw new RuntimeException(String.format("Missing classTweaker file %s from mod %s", location, modContainer.getMetadata().getId()));
+			for (String loc : classTweakers) {
+				Path path = modContainer.findPath(loc).orElse(null);
+				if (path == null) throw new RuntimeException(String.format("Missing classTweaker (accessWidener) file %s from mod %s", loc, modContainer.getMetadata().getId()));
 
-			try (BufferedReader reader = Files.newBufferedReader(path)) {
-				ctReader.read(reader, FabricLauncherBase.getLauncher().getMappingConfiguration().getRuntimeNamespace());
-			} catch (Exception e) {
-				throw new RuntimeException("Failed to read classTweaker file from mod " + modMetadata.getId(), e);
+				try (BufferedReader reader = Files.newBufferedReader(path)) {
+					ctReader.read(reader, runtimeNs);
+				} catch (Exception e) {
+					throw new RuntimeException("Failed to read classTweaker (accessWidener) file from mod " + modMetadata.getId(), e);
+				}
 			}
 		}
 	}

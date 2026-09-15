@@ -50,8 +50,9 @@ import net.fabricmc.loader.impl.game.minecraft.patch.TinyFDPatch;
 import net.fabricmc.loader.impl.game.patch.GameTransformer;
 import net.fabricmc.loader.impl.launch.FabricLauncher;
 import net.fabricmc.loader.impl.launch.MappingConfiguration;
-import net.fabricmc.loader.impl.metadata.BuiltinModMetadata;
-import net.fabricmc.loader.impl.metadata.ModDependencyImpl;
+import net.fabricmc.loader.impl.metadata.ModMetadataBuilder.ModDependencyBuilder;
+import net.fabricmc.loader.impl.metadata.ModMetadataBuilderImpl;
+import net.fabricmc.loader.impl.metadata.StandardModType;
 import net.fabricmc.loader.impl.util.Arguments;
 import net.fabricmc.loader.impl.util.ExceptionUtil;
 import net.fabricmc.loader.impl.util.LoaderUtil;
@@ -116,20 +117,23 @@ public class MinecraftGameProvider implements GameProvider {
 
 	@Override
 	public Collection<BuiltinMod> getBuiltinMods() {
-		BuiltinModMetadata.Builder metadata = new BuiltinModMetadata.Builder(getGameId(), getNormalizedGameVersion())
+		ModMetadataBuilderImpl builder = new ModMetadataBuilderImpl()
+				.setType(StandardModType.BUILTIN)
+				.setId(getGameId())
+				.setVersionUnchecked(getNormalizedGameVersion())
 				.setName(getGameName());
 
 		if (versionData.getClassVersion().isPresent()) {
 			int version = versionData.getClassVersion().getAsInt() - 44;
 
 			try {
-				metadata.addDependency(new ModDependencyImpl(ModDependency.Kind.DEPENDS, "java", Collections.singletonList(String.format(Locale.ENGLISH, ">=%d", version))));
+				builder.addDependency(ModDependencyBuilder.create(ModDependency.Kind.DEPENDS, "java").addVersion(String.format(Locale.ENGLISH, ">=%d", version)));
 			} catch (VersionParsingException e) {
 				throw new RuntimeException(e);
 			}
 		}
 
-		return Collections.singletonList(new BuiltinMod(gameJars, metadata.build()));
+		return Collections.singletonList(new BuiltinMod(gameJars, builder.build()));
 	}
 
 	public Path getGameJar() {

@@ -144,7 +144,7 @@ public final class Knot extends FabricLauncherBase {
 
 		FabricLoaderImpl.INSTANCE.loadClassTweakers();
 
-		FabricMixinBootstrap.init(getEnvironmentType(), loader);
+		FabricMixinBootstrap.init(loader);
 		FabricLauncherBase.finishMixinBootstrapping();
 
 		classLoader.initializeTransformers();
@@ -301,8 +301,8 @@ public final class Knot extends FabricLauncherBase {
 	}
 
 	@Override
-	public byte[] getClassByteArray(String name, boolean runTransformers) throws IOException {
-		if (!unlocked) throw new IllegalStateException("early getClassByteArray access");
+	public byte[] getClassByteArray(String name, boolean runTransformers, boolean allowEarlyAccess) throws IOException {
+		if (!allowEarlyAccess && !unlocked) throw new IllegalStateException("early getClassByteArray access");
 
 		if (runTransformers) {
 			return classLoader.getPreMixinClassBytes(name);
@@ -314,11 +314,6 @@ public final class Knot extends FabricLauncherBase {
 	@Override
 	public Manifest getManifest(Path originPath) {
 		return classLoader.getManifest(originPath);
-	}
-
-	@Override
-	public String getEntrypoint() {
-		return provider.getEntrypoint();
 	}
 
 	public static void main(String[] args) {
