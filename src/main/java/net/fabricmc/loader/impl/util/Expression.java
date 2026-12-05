@@ -17,14 +17,19 @@
 package net.fabricmc.loader.impl.util;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
+import java.util.Queue;
+import java.util.stream.Collectors;
 
 public final class Expression {
 	public static void main(String[] args) {
-		String[] test = {
+		/*String[] test = {
 				"mod(reqMod) && !mod(exceptionMod)",
 				"func1(a, b, c) && func2()",
 				"12.34 > 2",
@@ -52,6 +57,42 @@ public final class Expression {
 				"!!a()",
 				"--a()",
 				"!(a(1,2) && !(!b(3,4) || !c(5.6)))"
+		};*/
+
+		String[] test = {
+				/*"mod(a)",
+				"mod(a) && mod(b)",
+				"mod(a) && mod(b) && mod(c)",
+				"mod(a) || mod(b)",
+				"mod(a) || mod(b) || mod(c)",
+				"mod(a) && mod(b) || mod(c)",
+				"mod(a) && (mod(b) || mod(c))",
+				"mod(a) || mod(b) && mod(c) && mod(d)",*/
+				/*"!mod(a) && mod(b)",
+				"mod(a) && !mod(b)",
+				"!mod(a) && !mod(b)",
+				"!(mod(a) && mod(b))",
+				"!(!mod(a) && mod(b))",*/
+				/*"mod(a) && true",
+				"mod(a) && false",
+				"mod(a) || true",
+				"mod(a) || false",*/
+				/*"true && mod(a)",
+				"false && mod(a)",
+				"true || mod(a)",
+				"false || mod(a)",*/
+				/*"true && true",
+				"true && false",
+				"false && true",
+				"false && false",
+				"true || true",
+				"true || false",
+				"false || true",
+				"false || false",*/
+				"mod(a) > 5",
+				"!(mod(a) > 5)",
+				"mod(a) > 5 && mod(b)",
+				"!(mod(a) > 5 && mod(b))",
 		};
 
 		for (String s : test) {
@@ -62,8 +103,9 @@ public final class Expression {
 				System.out.println(res);
 				System.out.println(res.toInfixString());
 				System.out.println("maybeBool: "+res.maybeBooleanExpression()+" hasResult: "+res.hasResult());
+				System.out.println("clauses: "+res.toClauses());
 			} catch (ExpressionParseException e) {
-				throw new RuntimeException(e);
+				throw new RuntimeException("error parsing "+s, e);
 			}
 
 			System.out.println();
@@ -199,11 +241,20 @@ public final class Expression {
 					if (!isValidPlainStringChar(c)) break; // may use : and digits as long as they are not at the beginning
 				}
 
-				opStack.addLast(str.substring(i, end)); // treat the string as a function for now (operator stack only, no Function() wrapping), actual decision happens at next operator or (
+				String value = str.substring(i, end);
+
+				if (value.equals("true")) {
+					opStack.addLast(true);
+				} else if (value.equals("false")) {
+					opStack.addLast(false);
+				} else {
+					opStack.addLast(value); // treat the string as a function for now (operator stack only, no Function() wrapping), actual decision happens at next operator or (
+				}
+
 				i = end - 1;
 				lastIsOperand = true;
 			} else if (!Character.isWhitespace(c)) {
-				throw new RuntimeException("unexpected character "+c+" at offset "+i);
+				throw new ExpressionParseException("unexpected character "+c+" at offset "+i);
 			}
 		}
 
@@ -228,7 +279,7 @@ public final class Expression {
 		// partial evaluation to optimize the expression
 
 		try {
-			out = partialEvaluate(out, null);
+			out = partialEvaluate(out, null, true);
 		} catch (ExpressionEvaluateException e) {
 			throw new ExpressionParseException("partial evaluation failed", e);
 		}
@@ -241,7 +292,7 @@ public final class Expression {
 	}
 
 	private static boolean isLetter(char c) {
-		return c >= 'a' && c <= 'z';
+		return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z';
 	}
 
 	private static boolean isValidPlainStringChar(char c) {
@@ -281,24 +332,23 @@ public final class Expression {
 	}
 
 	public Expression partialEvaluate(Map<String, DynamicFunction> functions) throws ExpressionEvaluateException {
-		if (tokens.size() == 1 && !isUnknown(tokens.getFirst())) return this;
+		if (hasResult()) return this;
 
-		Deque<Object> res = partialEvaluate(tokens, functions);
+		Deque<Object> res = partialEvaluate(tokens, functions, true);
 
 		return res != tokens ? new Expression(res) : this;
 	}
 
 	public Object evaluate(Map<String, DynamicFunction> functions) throws ExpressionEvaluateException {
-		Deque<Object> res = partialEvaluate(tokens, functions);
+		Deque<Object> res = partialEvaluate(tokens, functions, false);
 
-		return hasResult(res) ? res.getFirst() : null;
+		return getResult(res);
 	}
 
 	public boolean evaluateBoolean(Map<String, DynamicFunction> functions) throws ExpressionEvaluateException {
-		Object res = evaluate(functions);
-		if (!(res instanceof Boolean)) throw new ExpressionEvaluateException(hasResult() ? "non-boolean value" : "unresolved functions");
+		Deque<Object> res = partialEvaluate(tokens, functions, false);
 
-		return (boolean) res;
+		return getBooleanResult(res);
 	}
 
 	public boolean maybeBooleanExpression() {
@@ -309,12 +359,37 @@ public final class Expression {
 		return hasResult(tokens);
 	}
 
-	public Object getResult() {
-		return hasResult(tokens) ? tokens.getFirst() : null;
-	}
-
 	private static boolean hasResult(Deque<Object> tokens) {
 		return tokens.size() == 1 && !isUnknown(tokens.getFirst());
+	}
+
+	public Object getResult() {
+		return getResult(tokens);
+	}
+
+	private static Object getResult(Deque<Object> res) {
+		return hasResult(res) ? res.getFirst() : null;
+	}
+
+	public boolean hasBooleanResult() {
+		return hasResult(tokens) && tokens.getFirst() instanceof Boolean;
+	}
+
+	public boolean getBooleanResult() throws ExpressionEvaluateException {
+		return getBooleanResult(tokens);
+	}
+
+	private static boolean getBooleanResult(Deque<Object> res) throws ExpressionEvaluateException {
+		if (!hasResult(res)) throw new ExpressionEvaluateException("no result / not fully evaluated");
+
+		Object ret = res.getFirst();
+
+		if (ret instanceof Boolean) {
+			return (boolean) ret;
+		} else {
+			throw new ExpressionEvaluateException(String.format("non-boolean value (%s)",
+					(ret != null ? ret.getClass().getName() : "null")));
+		}
 	}
 
 	public String toInfixString() {
@@ -394,14 +469,14 @@ public final class Expression {
 		return tokens.toString();
 	}
 
-	private static Deque<Object> partialEvaluate(Deque<Object> tokens, Map<String, DynamicFunction> functions) throws ExpressionEvaluateException {
+	private static Deque<Object> partialEvaluate(Deque<Object> tokens, Map<String, DynamicFunction> functions, boolean allowPartial) throws ExpressionEvaluateException {
 		Deque<Object> result = new ArrayDeque<>(tokens.size());
 		boolean changed = false;
 		Deque<Object> tmp = new ArrayDeque<>(tokens.size());
 
 		for (Object token : tokens) {
 			if (token instanceof Function) {
-				if (partialEvaluateFunction((Function) token, result, functions)) {
+				if (partialEvaluateFunction((Function) token, result, functions, allowPartial)) {
 					changed = true;
 					continue;
 				}
@@ -421,7 +496,7 @@ public final class Expression {
 	/**
 	 * Try to replace a function call with its result.
 	 */
-	private static boolean partialEvaluateFunction(Function function, Deque<Object> stack, Map<String, DynamicFunction> functions) throws ExpressionEvaluateException {
+	private static boolean partialEvaluateFunction(Function function, Deque<Object> stack, Map<String, DynamicFunction> functions, boolean allowPartial) throws ExpressionEvaluateException {
 		DynamicFunction resolvedFunction = functions != null ? functions.get(function.name) : null;
 		if (resolvedFunction == null) return false;
 
@@ -440,9 +515,9 @@ public final class Expression {
 		}
 
 		try {
-			Object res = evaluateFunction(resolvedFunction, args);
+			Object res = evaluateFunction(resolvedFunction, args, allowPartial);
 
-			if (res == null) {
+			if (allowPartial && resolvedFunction.isPartialResult(res)) { // no proper result available in partial context, re-add args to the stack
 				for (int i = args.length - 1; i >= 0; i--) {
 					stack.add(args[i]);
 				}
@@ -466,8 +541,14 @@ public final class Expression {
 		}
 	}
 
-	private static Object evaluateFunction(DynamicFunction function, Object[] args) throws ExpressionEvaluateException {
+	public static Object evaluateFunction(DynamicFunction function, Object[] args, boolean allowPartial) throws ExpressionEvaluateException {
+		function.checkArgs(args);
 		Object result = function.evaluate(args);
+
+		if (!allowPartial && function.isPartialResult(result)) {
+			// partial function results can only be used from partialEvaluate, not the regular evaluate methods
+			throw new ExpressionEvaluateException("encountered partial function result in non-partial context");
+		}
 
 		if (result == null) {
 			return null;
@@ -493,6 +574,8 @@ public final class Expression {
 
 	/**
 	 * Try to replace an operator and its operands with its result.
+	 *
+	 * @return true if anything changed
 	 */
 	private static boolean partialEvaluateOperator(Operator op, Deque<Object> stack, Deque<Object> tmp) {
 		Object argA = stack.removeLast();
@@ -537,10 +620,10 @@ public final class Expression {
 			if (op == Operator.NOT && argA instanceof Operator) { // optimize ! operator for unknown input
 				Operator subOp = (Operator) argA;
 
-				if (subOp == Operator.NOT) {
+				if (subOp == Operator.NOT) { // handle !! as no-op (!!a -> a)
 					//System.out.println("  cancelled");
 					return true;
-				} else if (subOp.opposite != null) {
+				} else if (subOp.opposite != null) { // de morgan transformations !(a && b) -> !a || !b, !(a || b) -> !a && !b, comparison operators
 					if (subOp == Operator.AND || subOp == Operator.OR) { // non-trivial opposite needing de morgan's law
 						// temporarily remove first sub-operand and its inputs to get to the second sub-operand
 						Object subArgA = stack.removeLast();
@@ -579,11 +662,17 @@ public final class Expression {
 			stack.add(argA);
 			//System.out.println("  same");
 			return false;
-		} else { // can evaluate, yielding a constant result or one of the operands
+		} else { // can evaluate, yielding a constant result or one of the operands since at least one input is known
+			// this only runs for operators that can handle unknown inputs, currently && and ||
+			// transformations:
+			//   a && true -> a
+			//   a && false -> false
+			//   a || true -> true
+			//   a || false -> a
 			Object res = op.evaluate(argB, argA);
 
 			if (res != argB && unknownB) { // argB was consumed, remove its inputs
-				int req = getArgCount(argA);
+				int req = getArgCount(argB);
 
 				while (req-- > 0) {
 					Object val = stack.removeLast();
@@ -656,12 +745,18 @@ public final class Expression {
 	}
 
 	public interface DynamicFunction {
+		void checkArgs(Object... args) throws ExpressionEvaluateException;
+
 		/**
 		 * Evaluate for the supplied arguments.
 		 *
 		 * @return result or null if evaluation is not yet possible
 		 */
 		Object evaluate(Object... args) throws ExpressionEvaluateException;
+
+		default boolean isPartialResult(Object result) {
+			return false;
+		}
 	}
 
 	private enum Operator {
@@ -901,6 +996,241 @@ public final class Expression {
 		@Override
 		public String toString() {
 			return name+"("+argCount+")";
+		}
+	}
+
+	public ClausesResult toClauses() {
+		List<ExprClause> ret = new ArrayList<>();
+		Queue<Object> stack = Collections.asLifoQueue(new ArrayDeque<>());
+		int nextGate = 0;
+
+		for (Object token : tokens) {
+			if (token instanceof Function) {
+				Function function = (Function) token;
+
+				List<Object> args;
+
+				if (function.argCount == 0) {
+					args = Collections.emptyList();
+				} else {
+					args = new ArrayList<>(function.argCount);
+
+					for (int i = function.argCount - 1; i >= 0; i--) {
+						args.add(stack.remove());
+					}
+				}
+
+				stack.add(new FunctionCall(function.name, args));
+			} else if (token instanceof Operator) {
+				Operator op = (Operator) token;
+
+				if (op == Operator.NOT) {
+					Object target = stack.remove();
+
+					if (target instanceof FunctionCall) {
+						FunctionCall fc = (FunctionCall) target;
+						if (fc.inverted) throw new IllegalStateException();
+						fc.inverted = true;
+					} else {
+						throw new IllegalStateException();
+					}
+
+					stack.add(target);
+				} else if (op == Operator.AND) {
+					Object second = stack.remove();
+					Object first = stack.remove();
+
+					if (first instanceof AndClause) {
+						((AndClause) first).terms.add(second);
+						stack.add(first);
+					} else {
+						List<Object> terms = new ArrayList<>(2);
+						terms.add(first);
+						terms.add(second);
+
+						stack.add(new AndClause(terms));
+					}
+				} else if (op == Operator.OR) {
+					Object second = stack.remove();
+					Object first = stack.remove();
+					Gate gate;
+
+					if (first instanceof Gate) {
+						gate = (Gate) first;
+					} else if (second instanceof Gate) {
+						gate = (Gate) second;
+					} else {
+						gate = new Gate(nextGate++);
+					}
+
+					stack.add(gate);
+
+					if (first != gate) {
+						List<Object> terms = first instanceof AndClause ? ((AndClause) first).terms : Collections.singletonList(first);
+						ret.add(new ExprClause(terms, gate));
+					}
+
+					if (second != gate) {
+						List<Object> terms = second instanceof AndClause ? ((AndClause) second).terms : Collections.singletonList(second);
+						ret.add(new ExprClause(terms, gate));
+					}
+				} else if (op.binary && op.operandType == OperandType.NUMBER) {
+					Object second = stack.remove();
+					Object first = stack.remove();
+
+					stack.add(new Comparison(op, first, second));
+				} else {
+					throw new IllegalStateException("unexpected operator: "+token);
+				}
+			} else {
+				stack.add(token);
+			}
+		}
+
+		System.out.println("stack: "+stack);
+		System.out.println("ret: "+ret);
+
+		Object e = stack.remove();
+		Gate outputGate = null;
+
+		if (e instanceof AndClause) {
+			ret.add(new ExprClause(((AndClause) e).terms, null));
+		} else if (e instanceof FunctionCall
+				|| e instanceof Comparison
+				|| e instanceof Boolean) {
+			ret.add(new ExprClause(Collections.singletonList(e), null));
+		} else if (e instanceof Gate) {
+			outputGate = (Gate) e;
+		} else {
+			throw new IllegalStateException("unexpected: "+e);
+		}
+
+		return new ClausesResult(ret, outputGate);
+	}
+
+	public static class ClausesResult {
+		List<ExprClause> clauses;
+		Gate resultGate;
+
+		ClausesResult(List<ExprClause> clauses, Gate resultGate) {
+			this.clauses = clauses;
+			this.resultGate = resultGate;
+		}
+
+		public List<ExprClause> getClauses() {
+			return clauses;
+		}
+
+		public Gate getResultGate() {
+			return resultGate;
+		}
+
+		@Override
+		public String toString() {
+			if (resultGate == null) {
+				return clauses.toString();
+			} else {
+				return String.format("%s -> %s", clauses, resultGate);
+			}
+		}
+	}
+
+	public static final class ExprClause {
+		List<Object> terms;
+		Gate gate;
+
+		ExprClause(List<Object> terms, Gate gate) {
+			this.terms = terms;
+			this.gate = gate;
+		}
+
+		public List<Object> getTerms() {
+			return terms;
+		}
+
+		public Gate getGate() {
+			return gate;
+		}
+
+		@Override
+		public String toString() {
+			return String.format("%s -> %s",
+					terms.stream().map(Object::toString).collect(Collectors.joining(" & ")),
+					gate);
+		}
+	}
+
+	public static final class FunctionCall {
+		String function;
+		List<Object> args;
+		boolean inverted;
+
+		FunctionCall(String function, List<Object> args) {
+			this.function = function;
+			this.args = args;
+		}
+
+		public String getFunction() {
+			return function;
+		}
+
+		public List<Object> getArgs() {
+			return args;
+		}
+
+		public boolean isInverted() {
+			return inverted;
+		}
+
+		@Override
+		public String toString() {
+			return String.format("%s%s(%s)",
+					(inverted ? "!" : ""),
+					function,
+					args.stream().map(Object::toString).collect(Collectors.joining(", ")));
+		}
+	}
+
+	private static final class AndClause {
+		List<Object> terms;
+
+		AndClause(List<Object> terms) {
+			this.terms = terms;
+		}
+
+		@Override
+		public String toString() {
+			return terms.stream().map(Object::toString).collect(Collectors.joining(" & "));
+		}
+	}
+
+	public static final class Comparison {
+		Operator operator;
+		Object termA;
+		Object termB;
+
+		public Comparison(Operator operator, Object termA, Object termB) {
+			this.operator = operator;
+			this.termA = termA;
+			this.termB = termB;
+		}
+
+		@Override
+		public String toString() {
+			return String.format("%s %s %s", termA, operator.serialized, termB);
+		}
+	}
+
+	public static final class Gate {
+		int id;
+
+		Gate(int id) {
+			this.id = id;
+		}
+
+		@Override
+		public String toString() {
+			return String.format("G%d", id);
 		}
 	}
 }

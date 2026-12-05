@@ -54,7 +54,7 @@ import net.fabricmc.loader.impl.discovery.ModCandidateImpl;
 import net.fabricmc.loader.impl.discovery.ModDiscoverer;
 import net.fabricmc.loader.impl.discovery.ModResolutionException;
 import net.fabricmc.loader.impl.discovery.ModResolver;
-import net.fabricmc.loader.impl.discovery.ModResolver.ResolutionContext;
+import net.fabricmc.loader.impl.discovery.ResolutionContext;
 import net.fabricmc.loader.impl.discovery.RuntimeModRemapper;
 import net.fabricmc.loader.impl.entrypoint.EntrypointStorage;
 import net.fabricmc.loader.impl.game.GameProvider;
@@ -236,15 +236,60 @@ public final class FabricLoaderImpl extends net.fabricmc.loader.FabricLoader {
 				if (res == null) return false;
 				if (!(res instanceof Boolean)) throw new ExpressionEvaluateException("non-boolean value");
 
-				return (boolean) res;
+				return !(boolean) res;
 			} else {
-				return condition.evaluateBoolean(expressionFunctions);
+				return !condition.evaluateBoolean(expressionFunctions);
 			}
 		} catch (ExpressionEvaluateException e) {
-			throw new FormattedException(StringUtil.capitalize(name)+" config condition evaluation failed",
-					"The mod "+modId+" supplied a "+name+" config condition that couldn't be evaluated",
-					e);
+			throw wrapEvalException(e, name, modId);
 		}
+	}
+
+	public static EvalResult partialEvaluate(Expression condition, Map<String, DynamicFunction> expressionFunctions,
+			String name, String modId) {
+		try {
+			// do result conversion here to trigger a potential exception
+			return EvalResult.of(condition.partialEvaluate(expressionFunctions));
+		} catch (ExpressionEvaluateException e) {
+			throw wrapEvalException(e, name, modId);
+		}
+	}
+
+	public static final class EvalResult {
+		public final Expression expression;
+		public final boolean hasValue;
+		public final boolean value;
+
+		private static final EvalResult TRUE = new EvalResult(null, true, true);
+		private static final EvalResult FALSE = new EvalResult(null, true, false);
+
+		private EvalResult(Expression expression, boolean hasValue, boolean value) {
+			this.expression = expression;
+			this.hasValue = hasValue;
+			this.value = value;
+		}
+
+		public static EvalResult of(boolean value) {
+			return value ? TRUE : FALSE;
+		}
+
+		public static EvalResult of(Expression res) throws ExpressionEvaluateException {
+			if (res.hasResult()) {
+				return of(res.getBooleanResult());
+			} else {
+				return new EvalResult(res, false, false);
+			}
+		}
+
+		public boolean isFalse() {
+			return hasValue && !value;
+		}
+	}
+
+	private static FormattedException wrapEvalException(ExpressionEvaluateException e, String name, String modId) {
+		return new FormattedException(StringUtil.capitalize(name)+" config condition evaluation failed",
+				"The mod "+modId+" supplied a "+name+" config condition that couldn't be evaluated",
+				e);
 	}
 
 	public void load() {

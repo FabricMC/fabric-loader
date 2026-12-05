@@ -29,6 +29,7 @@ import net.fabricmc.loader.api.metadata.ModEnvironment;
 import net.fabricmc.loader.api.metadata.version.VersionInterval;
 import net.fabricmc.loader.api.metadata.version.VersionPredicate;
 import net.fabricmc.loader.impl.FabricLoaderImpl;
+import net.fabricmc.loader.impl.FabricLoaderImpl.EvalResult;
 import net.fabricmc.loader.impl.util.Expression;
 import net.fabricmc.loader.impl.util.Expression.DynamicFunction;
 
@@ -95,6 +96,12 @@ public final class ModDependencyImpl implements ModDependency {
 
 	public boolean isDisabledByCondition(Map<String, DynamicFunction> expressionFunctions, String modId) {
 		return FabricLoaderImpl.isDisabled(condition, true, expressionFunctions, "dependency", modId);
+	}
+
+	public EvalResult partialEvaluateCondition(Map<String, DynamicFunction> expressionFunctions, String modId) {
+		if (condition == null) return EvalResult.of(true);
+
+		return FabricLoaderImpl.partialEvaluate(condition, expressionFunctions, "dependency", modId);
 	}
 
 	String getReason() {

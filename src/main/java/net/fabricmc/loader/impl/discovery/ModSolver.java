@@ -43,12 +43,23 @@ import org.sat4j.specs.TimeoutException;
 import net.fabricmc.loader.api.SemanticVersion;
 import net.fabricmc.loader.api.Version;
 import net.fabricmc.loader.api.metadata.ModDependency;
+import net.fabricmc.loader.api.metadata.ModDependency.Kind;
 import net.fabricmc.loader.api.metadata.ModLoadCondition;
 import net.fabricmc.loader.api.metadata.version.VersionInterval;
 import net.fabricmc.loader.api.metadata.version.VersionPredicate;
+import net.fabricmc.loader.impl.FabricLoaderImpl.EvalResult;
 import net.fabricmc.loader.impl.discovery.Explanation.ErrorKind;
-import net.fabricmc.loader.impl.discovery.ModResolver.ResolutionContext;
+import net.fabricmc.loader.impl.discovery.ResolutionContext.GatherResult;
+import net.fabricmc.loader.impl.discovery.ResolutionContext.ModCandidateList;
 import net.fabricmc.loader.impl.metadata.ModDependencyImpl;
+import net.fabricmc.loader.impl.util.Expression;
+import net.fabricmc.loader.impl.util.Expression.ClausesResult;
+import net.fabricmc.loader.impl.util.Expression.Comparison;
+import net.fabricmc.loader.impl.util.Expression.DynamicFunction;
+import net.fabricmc.loader.impl.util.Expression.ExprClause;
+import net.fabricmc.loader.impl.util.Expression.ExpressionEvaluateException;
+import net.fabricmc.loader.impl.util.Expression.FunctionCall;
+import net.fabricmc.loader.impl.util.Expression.Gate;
 import net.fabricmc.loader.impl.util.SystemProperties;
 import net.fabricmc.loader.impl.util.log.Log;
 import net.fabricmc.loader.impl.util.log.LogCategory;
@@ -56,7 +67,7 @@ import net.fabricmc.loader.impl.util.version.SemanticVersionImpl;
 import net.fabricmc.loader.impl.util.version.VersionPredicateParser;
 
 final class ModSolver {
-	static Result solve(ResolutionContext context) throws ContradictionException, TimeoutException, ModResolutionException {
+	static Result solve(ResolutionContext context) throws ContradictionException, TimeoutException, ModResolutionException, ExpressionEvaluateException {
 		// build priority index
 
 		Map<ModCandidateImpl, Integer> priorities = new IdentityHashMap<>(context.allModsSorted.size());
@@ -161,7 +172,7 @@ final class ModSolver {
 
 	private static void computeFailureCausesOptional(ResolutionContext context, Map<ModCandidateImpl, Integer> priorities,
 			Set<Explanation> reason, DependencyHelper<DomainObject, Explanation> dependencyHelper,
-			Set<ModDependency> failedDeps, List<Explanation> failedExplanations) throws ContradictionException, TimeoutException {
+			Set<ModDependency> failedDeps, List<Explanation> failedExplanations) throws ContradictionException, ExpressionEvaluateException, TimeoutException {
 		dependencyHelper.reset();
 		dependencyHelper = createDepHelper(dependencyHelper.getSolver()); // dependencyHelper.reset doesn't fully reset the dep helper
 
@@ -202,7 +213,7 @@ final class ModSolver {
 	}
 
 	private static Fix computeFix(ResolutionContext context, Map<ModCandidateImpl, Integer> priorities,
-			Set<ModDependency> failedDeps, DependencyHelper<DomainObject, Explanation> dependencyHelper) throws ContradictionException, TimeoutException {
+			Set<ModDependency> failedDeps, DependencyHelper<DomainObject, Explanation> dependencyHelper) throws ContradictionException, ExpressionEvaluateException, TimeoutException {
 		// group positive deps by mod id
 		Map<String, Set<Collection<VersionPredicate>>> depsById = new HashMap<>();
 
@@ -370,6 +381,8 @@ final class ModSolver {
 				}
 
 				assert found;
+			} else if (obj instanceof GateDomainObject) {
+				// ignore
 			} else { // unexpected domainobj kind
 				assert false : obj;
 			}
@@ -559,7 +572,7 @@ final class ModSolver {
 
 	private static void setupSolver(ResolutionContext context, Map<ModCandidateImpl, Integer> priorities,
 			boolean depDisableSim, Map<String, List<AddModVar>> installableMods, boolean removalSim,
-			DependencyHelper<DomainObject, Explanation> dependencyHelper) throws ContradictionException {
+			DependencyHelper<DomainObject, Explanation> dependencyHelper) throws ContradictionException, ExpressionEvaluateException {
 		Map<String, DomainObject> dummies = new HashMap<>();
 		Map<ModDependency, Map.Entry<DomainObject, Integer>> disabledDeps = depDisableSim ? new HashMap<>() : null;
 		List<WeightedObject<DomainObject>> weightedObjects = new ArrayList<>();
@@ -596,8 +609,10 @@ final class ModSolver {
 
 			for (ModDependencyImpl dep : mod.getDependencies()) {
 				if (!enableOptional && dep.getKind().isSoft()) continue;
-				if (dep.isDisabledByCondition(context.expressionFunctions, mod.getId())) continue;
 				if (context.selectedMods.containsKey(dep.getModId())) continue;
+
+				EvalResult condition = dep.partialEvaluateCondition(context.expressionFunctions, mod.getId());
+				if (condition.isFalse()) continue; // condition is disabled
 
 				List<ModCandidateImpl> available = context.modsById.get(dep.getModId());
 
@@ -619,7 +634,7 @@ final class ModSolver {
 
 				if (suitableMods.isEmpty() && !depDisableSim) continue;
 
-				if (dep.getCondition() != null) {
+				if (!condition.hasValue) {
 					// TODO: implement by adding to solver constraints
 				}
 
@@ -691,7 +706,7 @@ final class ModSolver {
 	private static void generateMainConstraints(ResolutionContext context, Map<ModCandidateImpl, Integer> priorities,
 			boolean depDisableSim, Map<String, List<AddModVar>> installableMods, boolean removalSim,
 			Map<String, DomainObject> dummyMods, Map<ModDependency, Map.Entry<DomainObject, Integer>> disabledDeps,
-			DependencyHelper<DomainObject, Explanation> dependencyHelper, List<WeightedObject<DomainObject>> weightedObjects) throws ContradictionException {
+			DependencyHelper<DomainObject, Explanation> dependencyHelper, List<WeightedObject<DomainObject>> weightedObjects) throws ContradictionException, ExpressionEvaluateException {
 		boolean enableOptional = !depDisableSim && installableMods == null && !removalSim; // whether to enable optional mods (regular solve only, not for failure handling)
 		List<DomainObject> suitableMods = new ArrayList<>();
 
@@ -700,47 +715,47 @@ final class ModSolver {
 
 			for (ModDependencyImpl dep : mod.getDependencies()) {
 				if (!enableOptional && dep.getKind().isSoft()) continue;
-				if (dep.isDisabledByCondition(context.expressionFunctions, mod.getId())) continue;
 
-				ModCandidateImpl selectedMod = context.selectedMods.get(dep.getModId());
+				EvalResult condition = dep.partialEvaluateCondition(context.expressionFunctions, mod.getId());
 
-				if (selectedMod != null) { // dep is already selected = present
-					if (!removalSim) {
-						if (!dep.getKind().isSoft() // .. and is a hard dep
-								&& ModResolver.depMatches(dep, selectedMod) != dep.getKind().isPositive()) { // ..but isn't suitable (DEPENDS without match or BREAKS with match)
+				if (condition.isFalse()) {
+					continue; // condition is disabled
+				}
+
+				suitableMods.clear();
+				GatherResult res = context.gatherMatchingMods(dep, installableMods, removalSim, suitableMods);
+
+				if (res != GatherResult.UNKNOWN) { // loadability determination already available
+					if (!res.success && !dep.getKind().isSoft()) { // a hard dep failed
+						if (res.presel) { // match in preselected (against BREAKS dep)
 							if (depDisableSim) {
 								dependencyHelper.setTrue(getCreateDisableDepVar(dep, disabledDeps), new Explanation(ErrorKind.HARD_DEP, mod, dep));
 							} else {
 								dependencyHelper.setFalse(mod, new Explanation(ErrorKind.HARD_DEP_INCOMPATIBLE_PRESELECTED, mod, dep));
 							}
-						}
+						} else { // no candidate (only DEPENDS can fail here, BREAKS is always happy without candidates)
+							assert dep.getKind() == Kind.DEPENDS;
+							assert suitableMods.isEmpty();
 
-						continue;
-					} else if (ModResolver.depMatches(dep, selectedMod)) {
-						suitableMods.add(selectedMod);
-					}
-				}
-
-				List<ModCandidateImpl> available = context.modsById.get(dep.getModId());
-
-				if (available != null) {
-					for (ModCandidateImpl m : available) {
-						if (ModResolver.depMatches(dep, m)) suitableMods.add(m);
-					}
-				}
-
-				if (installableMods != null) {
-					List<AddModVar> installable = installableMods.get(dep.getModId());
-
-					if (installable != null) {
-						for (DomainObject.Mod m : installable) {
-							if (dep.matches(m.getVersion())) suitableMods.add(m);
+							if (depDisableSim) {
+								dependencyHelper.implication(mod).implies(getCreateDisableDepVar(dep, disabledDeps)).named(new Explanation(ErrorKind.HARD_DEP, mod, dep));
+							} else {
+								dependencyHelper.setFalse(mod, new Explanation(ErrorKind.HARD_DEP_NO_CANDIDATE, mod, dep));
+							}
 						}
 					}
+
+					continue;
 				}
 
-				if (dep.getCondition() != null) {
-					// TODO: implement by adding to solver constraints
+				assert !suitableMods.isEmpty();
+
+				DomainObject[] implication;
+
+				if (!condition.hasValue) {
+					implication = new DomainObject[] { mod, addExpression(condition.expression, context, dependencyHelper) };
+				} else {
+					implication = new DomainObject[] { mod };
 				}
 
 				switch (dep.getKind()) {
@@ -749,12 +764,7 @@ final class ModSolver {
 						suitableMods.add(getCreateDisableDepVar(dep, disabledDeps));
 					}
 
-					if (suitableMods.isEmpty()) {
-						dependencyHelper.setFalse(mod, new Explanation(ErrorKind.HARD_DEP_NO_CANDIDATE, mod, dep));
-					} else {
-						dependencyHelper.implication(mod).implies(suitableMods.toArray(new DomainObject[0])).named(new Explanation(ErrorKind.HARD_DEP, mod, dep));
-					}
-
+					dependencyHelper.implication(implication).implies(suitableMods.toArray(new DomainObject[0])).named(new Explanation(ErrorKind.HARD_DEP, mod, dep));
 					break;
 				case RECOMMENDS: // soft dep
 					// this will prioritize greedy over non-greedy loaded mods, regardless of modPrioComparator due to the objective weights
@@ -770,22 +780,20 @@ final class ModSolver {
 
 					if (!suitableMods.isEmpty()) {
 						suitableMods.add(getCreateDummy(dep.getModId(), OptionalDepVar::new, dummyMods, priorities.size(), weightedObjects));
-						dependencyHelper.implication(mod).implies(suitableMods.toArray(new DomainObject[0])).named(new Explanation(ErrorKind.SOFT_DEP, mod, dep));
+						dependencyHelper.implication(implication).implies(suitableMods.toArray(new DomainObject[0])).named(new Explanation(ErrorKind.SOFT_DEP, mod, dep));
 					}
 
 					break;
 				case BREAKS: // strong negative dep
-					if (!suitableMods.isEmpty()) {
-						if (depDisableSim) {
-							DomainObject var = getCreateDisableDepVar(dep, disabledDeps);
+					if (depDisableSim) {
+						DomainObject var = getCreateDisableDepVar(dep, disabledDeps);
 
-							for (DomainObject match : suitableMods) {
-								dependencyHelper.implication(mod).implies(new NegatedDomainObject(match), var).named(new Explanation(ErrorKind.NEG_HARD_DEP, mod, dep));
-							}
-						} else {
-							for (DomainObject match : suitableMods) {
-								dependencyHelper.implication(mod).impliesNot(match).named(new Explanation(ErrorKind.NEG_HARD_DEP, mod, dep));
-							}
+						for (DomainObject match : suitableMods) {
+							dependencyHelper.implication(implication).implies(new NegatedDomainObject(match), var).named(new Explanation(ErrorKind.NEG_HARD_DEP, mod, dep));
+						}
+					} else {
+						for (DomainObject match : suitableMods) {
+							dependencyHelper.implication(implication).impliesNot(match).named(new Explanation(ErrorKind.NEG_HARD_DEP, mod, dep));
 						}
 					}
 
@@ -796,8 +804,6 @@ final class ModSolver {
 				default:
 					// ignore
 				}
-
-				suitableMods.clear();
 			}
 
 			// add constraints to select greedy nested mods (ALWAYS or IF_POSSIBLE)
@@ -839,6 +845,8 @@ final class ModSolver {
 				weightedObjects.add(WeightedObject.newWO(mod, weight));
 			}
 		}
+
+		suitableMods.clear();
 
 		// add constraints to force-load root mods (ALWAYS only, IF_POSSIBLE is being handled through negative weight later)
 		// add single mod per id constraints
@@ -1003,6 +1011,90 @@ final class ModSolver {
 		}
 	}
 
+	/**
+	 * Generate a domain object representing the given expression.
+	 *
+	 * <p>This takes a partially evaluated expression and turns it into SAT solver clauses to handle any remaining
+	 * functions whose result is only known as part of the solution itself. One example is mod(id) which may evaluate to
+	 * true if the mod is part of the active mod set. It is both input and output of the solver.
+	 */
+	private static DomainObject addExpression(Expression expression, ResolutionContext context, DependencyHelper<DomainObject, Explanation> dependencyHelper) throws ContradictionException, ExpressionEvaluateException {
+		ClausesResult clauseContainer = expression.toClauses();
+		Map<Gate, GateDomainObject> gateMap = new IdentityHashMap<>();
+		GateDomainObject ret = new GateDomainObject(context.nextGateId++);
+		gateMap.put(clauseContainer.getResultGate(), ret);
+
+		for (ExprClause clause : clauseContainer.getClauses()) {
+			List<Object> terms = clause.getTerms();
+			DomainObject[] lhs = new DomainObject[terms.size()];
+
+			for (int i = 0; i < terms.size(); i++) {
+				Object term = terms.get(i);
+
+				if (term instanceof FunctionCall) {
+					FunctionCall fc = (FunctionCall) term;
+					String name = fc.getFunction();
+					DynamicFunction function = context.expressionFunctions.get(name);
+					if (function == null) throw new ExpressionEvaluateException("unknown function: "+name);
+
+					Object res = Expression.evaluateFunction(function, fc.getArgs().toArray(), true);
+					if (!function.isPartialResult(res)) throw new IllegalStateException("encountered non-partial function result which should have been processed earlier");
+
+					DomainObject obj;
+
+					switch (name) {
+					case "mod": {
+						List<DomainObject> candidates = ((ModCandidateList) res).candidates;
+
+						if (candidates.size() == 1) {
+							obj = candidates.get(0);
+						} else {
+							obj = new GateDomainObject(context.nextGateId++);
+							dependencyHelper.disjunction(candidates.toArray(new DomainObject[0])).implies(obj);
+						}
+
+						break;
+					}
+					default:
+						throw new ExpressionEvaluateException("function not implemented for partial evaluation: "+name);
+					}
+
+					if (fc.isInverted()) {
+						obj = new NegatedDomainObject(obj);
+					}
+
+					lhs[i] = obj;
+				} else if (term instanceof Comparison) {
+					// TODO: implement by expanding the contained function and checking each possible value
+					throw new UnsupportedOperationException();
+				} else if (term instanceof Gate) {
+					Gate gate = (Gate) term;
+					GateDomainObject gateObj = gateMap.get(gate);
+
+					if (gateObj == null) {
+						gateObj = new GateDomainObject(context.nextGateId++);
+						gateMap.put(gate, gateObj);
+					}
+
+					lhs[i] = gateObj;
+				} else {
+					throw new UnsupportedOperationException("unknown term: "+term);
+				}
+			}
+
+			GateDomainObject rhs = gateMap.get(clause.getGate());
+
+			if (rhs == null) {
+				rhs = new GateDomainObject(context.nextGateId++);
+				gateMap.put(clauseContainer.getResultGate(), ret);
+			}
+
+			dependencyHelper.implication(lhs).implies(rhs);
+		}
+
+		return ret;
+	}
+
 	private static final class OptionalDepVar implements DomainObject {
 		private final String id;
 
@@ -1108,6 +1200,27 @@ final class ModSolver {
 		@Override
 		public String toString() {
 			return "!"+obj;
+		}
+	}
+
+	/**
+	 * Helper variable for efficiently implementing logic expressions.
+	 */
+	private static final class GateDomainObject implements DomainObject {
+		private final int id;
+
+		GateDomainObject(int id) {
+			this.id = id;
+		}
+
+		@Override
+		public String getId() {
+			return Integer.toString(id);
+		}
+
+		@Override
+		public String toString() {
+			return String.format("gate%d", id);
 		}
 	}
 

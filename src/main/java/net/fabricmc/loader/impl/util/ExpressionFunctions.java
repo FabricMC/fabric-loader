@@ -27,8 +27,8 @@ public final class ExpressionFunctions {
 	public static void registerLate(Map<String, DynamicFunction> out) {
 		out.put("mod", new StringToBooleanFunction() {
 			@Override
-			boolean evaluate(String name) {
-				return FabricLoaderImpl.INSTANCE.getModInternal(name) != null;
+			protected boolean evaluate(String modId) {
+				return FabricLoaderImpl.INSTANCE.getModInternal(modId) != null;
 			}
 		});
 	}
@@ -37,14 +37,17 @@ public final class ExpressionFunctions {
 		if (args.length != 1 || !(args[0] instanceof String)) throw new ExpressionEvaluateException("not a single string argument: "+Arrays.toString(args));
 	}
 
-	private abstract static class StringToBooleanFunction implements DynamicFunction {
+	public abstract static class StringToBooleanFunction implements DynamicFunction {
+		@Override
+		public void checkArgs(Object... args) throws ExpressionEvaluateException {
+			checkString1(args);
+		}
+
 		@Override
 		public Object evaluate(Object... args) throws ExpressionEvaluateException {
-			checkString1(args);
-
 			return evaluate(args);
 		}
 
-		abstract boolean evaluate(String arg);
+		protected abstract boolean evaluate(String arg);
 	}
 }
