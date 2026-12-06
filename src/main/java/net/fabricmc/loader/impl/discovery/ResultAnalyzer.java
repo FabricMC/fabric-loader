@@ -31,13 +31,12 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
-import net.fabricmc.api.EnvType;
 import net.fabricmc.loader.api.SemanticVersion;
 import net.fabricmc.loader.api.metadata.ModDependency;
 import net.fabricmc.loader.api.metadata.version.VersionInterval;
 import net.fabricmc.loader.impl.discovery.ModSolver.AddModVar;
 import net.fabricmc.loader.impl.discovery.ModSolver.InactiveReason;
-import net.fabricmc.loader.impl.metadata.AbstractModMetadata;
+import net.fabricmc.loader.impl.metadata.StandardModType;
 import net.fabricmc.loader.impl.util.Localization;
 import net.fabricmc.loader.impl.util.StringUtil;
 import net.fabricmc.loader.impl.util.version.VersionIntervalImpl;
@@ -47,8 +46,7 @@ final class ResultAnalyzer {
 	private static final boolean SHOW_INACTIVE = false;
 
 	@SuppressWarnings("unused")
-	static String gatherErrors(ModSolver.Result result, Map<String, ModCandidateImpl> selectedMods, Map<String, List<ModCandidateImpl>> modsById,
-			Map<String, Set<ModCandidateImpl>> envDisabledMods, EnvType envType) {
+	static String gatherErrors(ModSolver.Result result, ResolutionContext context) {
 		StringWriter sw = new StringWriter();
 
 		try (PrintWriter pw = new PrintWriter(sw)) {
@@ -58,7 +56,7 @@ final class ResultAnalyzer {
 			if (result.fix != null) {
 				pw.printf("\n%s", Localization.format("resolution.solutionHeader"));
 
-				formatFix(result.fix, result, selectedMods, modsById, envDisabledMods, envType, pw);
+				formatFix(result.fix, result, context, pw);
 
 				pw.printf("\n%s", Localization.format("resolution.depListHeader"));
 				prefix = "\t";
@@ -71,16 +69,16 @@ final class ResultAnalyzer {
 				assert explanation.error.isDependencyError;
 
 				ModDependency dep = explanation.dep;
-				ModCandidateImpl selected = selectedMods.get(dep.getModId());
+				ModCandidateImpl selected = context.selectedMods.get(dep.getModId());
 
 				if (selected != null) {
 					matches.add(selected);
 				} else {
-					List<ModCandidateImpl> candidates = modsById.get(dep.getModId());
+					List<ModCandidateImpl> candidates = context.modsById.get(dep.getModId());
 					if (candidates != null) matches.addAll(candidates);
 				}
 
-				addErrorToList(explanation.mod, explanation.dep, matches, envDisabledMods.containsKey(dep.getModId()), suggestFix, prefix, pw);
+				addErrorToList(explanation.mod, explanation.dep, matches, context.envDisabledMods.containsKey(dep.getModId()), suggestFix, prefix, pw);
 				matches.clear();
 			}
 
@@ -121,19 +119,16 @@ final class ResultAnalyzer {
 		return sw.toString();
 	}
 
-	private static void formatFix(ModSolver.Fix fix,
-			ModSolver.Result result, Map<String, ModCandidateImpl> selectedMods, Map<String, List<ModCandidateImpl>> modsById,
-			Map<String, Set<ModCandidateImpl>> envDisabledMods, EnvType envType,
-			PrintWriter pw) {
+	private static void formatFix(ModSolver.Fix fix, ModSolver.Result result, ResolutionContext context, PrintWriter pw) {
 		for (AddModVar mod : fix.modsToAdd) {
-			Set<ModCandidateImpl> envDisabledAlternatives = envDisabledMods.get(mod.getId());
+			Set<ModCandidateImpl> envDisabledAlternatives = context.envDisabledMods.get(mod.getId());
 
 			if (envDisabledAlternatives == null) {
 				pw.printf("\n\t - %s", Localization.format("resolution.solution.addMod",
 						mod.getId(),
 						formatVersionRequirements(mod.getVersionIntervals())));
 			} else {
-				String envKey = String.format("environment.%s", envType.name().toLowerCase(Locale.ENGLISH));
+				String envKey = String.format("environment.%s", context.envType.name().toLowerCase(Locale.ENGLISH));
 
 				pw.printf("\n\t - %s", Localization.format("resolution.solution.replaceModEnvDisabled",
 						formatOldMods(envDisabledAlternatives),
@@ -154,12 +149,12 @@ final class ResultAnalyzer {
 
 			if (oldMods.size() != 1 || !oldMods.get(0).getId().equals(newMod.getId())) { // replace mods with another mod (different mod id)
 				String newModName = newMod.getId();
-				ModCandidateImpl alt = selectedMods.get(newMod.getId());
+				ModCandidateImpl alt = context.selectedMods.get(newMod.getId());
 
 				if (alt != null) {
 					newModName = getName(alt);
 				} else {
-					List<ModCandidateImpl> alts = modsById.get(newMod.getId());
+					List<ModCandidateImpl> alts = context.modsById.get(newMod.getId());
 					if (alts != null && !alts.isEmpty()) newModName = getName(alts.get(0));
 				}
 
@@ -190,7 +185,7 @@ final class ResultAnalyzer {
 						ModCandidateImpl mod = fix.activeMods.get(dep.getModId());
 
 						if (mod != null) {
-							if (dep.matches(mod.getVersion()) != dep.getKind().isPositive()) {
+							if (ModResolver.depMatches(dep, mod) != dep.getKind().isPositive()) {
 								pw.printf("\n\t\t - %s", Localization.format("resolution.solution.replaceModVersionDifferent.reqSupportedModVersion",
 										mod.getId(),
 										getVersion(mod)));
@@ -219,28 +214,27 @@ final class ResultAnalyzer {
 		}
 	}
 
-	static String gatherWarnings(List<ModCandidateImpl> uniqueSelectedMods, Map<String, ModCandidateImpl> selectedMods,
-			Map<String, Set<ModCandidateImpl>> envDisabledMods, EnvType envType) {
+	static String gatherWarnings(ResolutionContext context) {
 		StringWriter sw = new StringWriter();
 
 		try (PrintWriter pw = new PrintWriter(sw)) {
-			for (ModCandidateImpl mod : uniqueSelectedMods) {
+			for (ModCandidateImpl mod : context.uniqueSelectedMods) {
 				for (ModDependency dep : mod.getDependencies()) {
 					ModCandidateImpl depMod;
 
 					switch (dep.getKind()) {
 					case RECOMMENDS:
-						depMod = selectedMods.get(dep.getModId());
+						depMod = context.selectedMods.get(dep.getModId());
 
-						if (depMod == null || !dep.matches(depMod.getVersion())) {
-							addErrorToList(mod, dep, toList(depMod), envDisabledMods.containsKey(dep.getModId()), true, "", pw);
+						if (depMod == null || !ModResolver.depMatches(dep, depMod)) {
+							addErrorToList(mod, dep, toList(depMod), context.envDisabledMods.containsKey(dep.getModId()), true, "", pw);
 						}
 
 						break;
 					case CONFLICTS:
-						depMod = selectedMods.get(dep.getModId());
+						depMod = context.selectedMods.get(dep.getModId());
 
-						if (depMod != null && dep.matches(depMod.getVersion())) {
+						if (depMod != null && ModResolver.depMatches(dep, depMod)) {
 							addErrorToList(mod, dep, toList(depMod), false, true, "", pw);
 						}
 
@@ -282,7 +276,7 @@ final class ResultAnalyzer {
 				present = false;
 
 				for (ModCandidateImpl match : matches) {
-					if (dep.matches(match.getVersion())) { // there is a satisfying mod version, but it can't be loaded for other reasons
+					if (ModResolver.depMatches(dep, match)) { // there is a satisfying mod version, but it can't be loaded for other reasons
 						present = true;
 						break;
 					}
@@ -317,7 +311,7 @@ final class ResultAnalyzer {
 		String loc;
 		String path;
 
-		if (mod.getMetadata().getType().equals(AbstractModMetadata.TYPE_BUILTIN)) {
+		if (mod.getMetadata().getType().equals(StandardModType.BUILTIN.name)) {
 			loc = "builtin";
 			path = null;
 		} else if (mod.isRoot()) {
@@ -335,7 +329,7 @@ final class ResultAnalyzer {
 				ModCandidateImpl best = null;
 				int maxDiff = 0;
 
-				for (ModCandidateImpl parent : cur.getParentMods()) {
+				for (ModCandidateImpl parent : cur.getContainingMods()) {
 					int diff = cur.getMinNestLevel() - parent.getMinNestLevel();
 
 					if (diff > maxDiff) {
@@ -404,12 +398,9 @@ final class ResultAnalyzer {
 	private static String getName(ModCandidateImpl candidate) {
 		String typePrefix;
 
-		switch (candidate.getMetadata().getType()) {
-		case AbstractModMetadata.TYPE_FABRIC_MOD:
+		if (candidate.getMetadata().getType().equals(StandardModType.FABRIC.name)) {
 			typePrefix = String.format("%s ", Localization.format("resolution.type.mod"));
-			break;
-		case AbstractModMetadata.TYPE_BUILTIN:
-		default:
+		} else {
 			typePrefix = "";
 		}
 

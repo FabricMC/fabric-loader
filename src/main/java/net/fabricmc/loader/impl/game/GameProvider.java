@@ -23,9 +23,9 @@ import java.util.Objects;
 import java.util.Set;
 
 import net.fabricmc.api.Environment;
-import net.fabricmc.loader.api.metadata.ModMetadata;
 import net.fabricmc.loader.impl.game.patch.GameTransformer;
 import net.fabricmc.loader.impl.launch.FabricLauncher;
+import net.fabricmc.loader.impl.metadata.LoaderModMetadata;
 import net.fabricmc.loader.impl.util.Arguments;
 import net.fabricmc.loader.impl.util.LoaderUtil;
 import net.fabricmc.loader.impl.util.SystemProperties;
@@ -92,7 +92,7 @@ public interface GameProvider { // name directly referenced in net.fabricmc.load
 	}
 
 	class BuiltinMod {
-		public BuiltinMod(List<Path> paths, ModMetadata metadata) {
+		public BuiltinMod(List<Path> paths, LoaderModMetadata metadata) {
 			Objects.requireNonNull(paths, "null paths");
 			Objects.requireNonNull(metadata, "null metadata");
 
@@ -101,6 +101,6 @@ public interface GameProvider { // name directly referenced in net.fabricmc.load
 		}
 
 		public final List<Path> paths;
-		public final ModMetadata metadata;
+		public final LoaderModMetadata metadata;
 	}
 }

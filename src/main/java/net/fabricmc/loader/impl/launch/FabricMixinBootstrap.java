@@ -48,7 +48,7 @@ public final class FabricMixinBootstrap {
 
 	private static boolean initialized = false;
 
-	public static void init(EnvType side, FabricLoaderImpl loader) {
+	public static void init(FabricLoaderImpl loader) {
 		if (initialized) {
 			throw new RuntimeException("FabricMixinBootstrap has already been initialized!");
 		}
@@ -85,9 +85,9 @@ public final class FabricMixinBootstrap {
 		Map<String, ModContainerImpl> configToModMap = new HashMap<>();
 
 		for (ModContainerImpl mod : loader.getModsInternal()) {
-			for (String config : mod.getMetadata().getMixinConfigs(side)) {
+			for (String config : mod.getMetadata().getMixinConfigs(loader.getEnvironmentType(), loader.getExpressionFunctions())) {
 				ModContainerImpl prev = configToModMap.putIfAbsent(config, mod);
-				if (prev != null) throw new RuntimeException(String.format("Non-unique Mixin config name %s used by the mods %s and %s", config, prev.getMetadata().getId(), mod.getMetadata().getId()));
+				if (prev != null) throw new RuntimeException(String.format("Non-unique Mixin config name %s used by the mods %s and %s", config, prev.getId(), mod.getId()));
 
 				try {
 					Mixins.addConfiguration(config);
@@ -104,7 +104,7 @@ public final class FabricMixinBootstrap {
 
 		try {
 			IMixinConfig.class.getMethod("decorate", String.class, Object.class);
-			MixinConfigDecorator.apply(configToModMap);
+			MixinConfigDecorator.apply(configToModMap, loader.getEnvironmentType());
 		} catch (NoSuchMethodException e) {
 			Log.info(LogCategory.MIXIN, "Detected old Mixin version without config decoration support");
 		}
@@ -113,18 +113,18 @@ public final class FabricMixinBootstrap {
 	}
 
 	private static final class MixinConfigDecorator {
-		static void apply(Map<String, ModContainerImpl> configToModMap) {
+		static void apply(Map<String, ModContainerImpl> configToModMap, EnvType env) {
 			for (Config rawConfig : Mixins.getConfigs()) {
 				ModContainerImpl mod = configToModMap.get(rawConfig.getName());
 				if (mod == null) continue;
 
 				IMixinConfig config = rawConfig.getConfig();
 				config.decorate(FabricUtil.KEY_MOD_ID, mod.getMetadata().getId());
-				config.decorate(FabricUtil.KEY_COMPATIBILITY, getMixinCompat(mod));
+				config.decorate(FabricUtil.KEY_COMPATIBILITY, getMixinCompat(mod, env));
 			}
 		}
 
-		private static int getMixinCompat(ModContainerImpl mod) {
+		private static int getMixinCompat(ModContainerImpl mod, EnvType env) {
 			// infer from loader dependency by determining the least relevant loader version the mod accepts
 			// AND any loader deps
 

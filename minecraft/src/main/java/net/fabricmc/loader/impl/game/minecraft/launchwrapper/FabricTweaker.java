@@ -69,11 +69,6 @@ public abstract class FabricTweaker extends FabricLauncherBase implements ITweak
 	private final boolean isPrimaryTweaker = ((List<ITweaker>) Launch.blackboard.get("Tweaks")).isEmpty();
 
 	@Override
-	public String getEntrypoint() {
-		return getLaunchTarget();
-	}
-
-	@Override
 	public void acceptOptions(List<String> localArgs, File gameDir, File assetsDir, String profile) {
 		arguments = new Arguments();
 		arguments.parse(localArgs);
@@ -144,7 +139,7 @@ public abstract class FabricTweaker extends FabricLauncherBase implements ITweak
 
 		// Setup Mixin environment
 		MixinBootstrap.init();
-		FabricMixinBootstrap.init(getEnvironmentType(), FabricLoaderImpl.INSTANCE);
+		FabricMixinBootstrap.init(FabricLoaderImpl.INSTANCE);
 		MixinEnvironment.getDefaultEnvironment().setSide(getEnvironmentType() == EnvType.CLIENT ? MixinEnvironment.Side.CLIENT : MixinEnvironment.Side.SERVER);
 
 		provider.unlockClassPath(this);
@@ -207,7 +202,7 @@ public abstract class FabricTweaker extends FabricLauncherBase implements ITweak
 	}
 
 	@Override
-	public byte[] getClassByteArray(String name, boolean runTransformers) throws IOException {
+	public byte[] getClassByteArray(String name, boolean runTransformers, boolean allowEarlyAccess) throws IOException {
 		String transformedName = name.replace('/', '.');
 		byte[] classBytes = launchClassLoader.getClassBytes(name);
 

@@ -21,6 +21,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.jetbrains.annotations.ApiStatus;
+
 import net.fabricmc.loader.api.Version;
 import net.fabricmc.loader.api.metadata.version.VersionInterval;
 import net.fabricmc.loader.api.metadata.version.VersionPredicate;
@@ -116,5 +118,13 @@ public interface ModDependency {
 
 			return ret;
 		}
+	}
+
+	@ApiStatus.Experimental // preview feature
+	interface Metadata {
+		String getId();
+		String getName();
+		String getDescription();
+		ContactInformation getContact();
 	}
 }

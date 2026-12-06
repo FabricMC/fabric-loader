@@ -14,7 +14,9 @@
  * limitations under the License.
  */
 
-package net.fabricmc.loader.impl.discovery;
+package net.fabricmc.loader.api.metadata;
+
+import org.jetbrains.annotations.ApiStatus;
 
 /**
  * Conditions for whether to load a mod.
@@ -25,6 +27,7 @@ package net.fabricmc.loader.impl.discovery;
  * <p>Each condition encompasses all conditions after it in enum declaration order. For example {@link #IF_POSSIBLE}
  * also loads if the conditions for {@link #IF_RECOMMENDED} or {@link #IF_NEEDED} are met.
  */
+@ApiStatus.Experimental // preview feature
 public enum ModLoadCondition {
 	/**
 	 * Load always, triggering an error if that is not possible.

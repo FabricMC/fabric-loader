@@ -22,8 +22,10 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Assertions;
@@ -35,19 +37,19 @@ import net.fabricmc.loader.api.VersionParsingException;
 import net.fabricmc.loader.api.metadata.ModDependency;
 import net.fabricmc.loader.impl.ModContainerImpl;
 import net.fabricmc.loader.impl.metadata.LoaderModMetadata;
-import net.fabricmc.loader.impl.metadata.MockV1ModMetadata;
-import net.fabricmc.loader.impl.metadata.ModDependencyImpl;
+import net.fabricmc.loader.impl.metadata.ModMetadataBuilder;
+import net.fabricmc.loader.impl.metadata.ModMetadataBuilder.ModDependencyBuilder;
 import net.fabricmc.loader.impl.util.log.Log;
 import net.fabricmc.loader.impl.util.log.LogCategory;
 
 public class ModResolverTest {
 	@Test
 	public void testIncompatibleJiJNotLoaded() throws ModResolutionException, VersionParsingException {
-		ModDependency depOnC = new ModDependencyImpl(ModDependency.Kind.DEPENDS, "c", Arrays.asList("*"));
-		ModCandidateImpl aMod = createMod(MockV1ModMetadata.builder("a", "1.0.0")
-				.addNestedMod(MockV1ModMetadata.builder("aa", "1.0.0").addDependency(depOnC)));
-		ModCandidateImpl bMod = createMod(MockV1ModMetadata.builder("b", "1.0.0")
-				.addDependency(new ModDependencyImpl(ModDependency.Kind.DEPENDS, "a", Arrays.asList("*"))));
+		ModDependency depOnC = createDependency(ModDependency.Kind.DEPENDS, "c", "*");
+		ModCandidateImpl aMod = createMod(ModMetadataBuilder.create("a", "1.0.0"),
+				ModMetadataBuilder.create("aa", "1.0.0").addDependency(depOnC));
+		ModCandidateImpl bMod = createMod(ModMetadataBuilder.create("b", "1.0.0")
+				.addDependency(createDependency(ModDependency.Kind.DEPENDS, "a", "*")));
 
 		List<ModCandidateImpl> modCandidates = new ArrayList<>();
 		discoverMod(modCandidates, aMod);
@@ -59,11 +61,11 @@ public class ModResolverTest {
 
 	@Test
 	public void testIncompatibleJiJFailure() throws VersionParsingException {
-		ModDependency depOnC = new ModDependencyImpl(ModDependency.Kind.DEPENDS, "c", Arrays.asList("*"));
-		ModCandidateImpl aMod = createMod(MockV1ModMetadata.builder("a", "1.0.0")
-				.addNestedMod(MockV1ModMetadata.builder("aa", "1.0.0").addDependency(depOnC))
-				.addDependency(new ModDependencyImpl(ModDependency.Kind.DEPENDS, "aa", Arrays.asList("*"))));
-		ModCandidateImpl bMod = createMod(MockV1ModMetadata.builder("b", "1.0.0"));
+		ModDependency depOnC = createDependency(ModDependency.Kind.DEPENDS, "c", "*");
+		ModCandidateImpl aMod = createMod(ModMetadataBuilder.create("a", "1.0.0")
+				.addDependency(createDependency(ModDependency.Kind.DEPENDS, "aa", "*")),
+				ModMetadataBuilder.create("aa", "1.0.0").addDependency(depOnC));
+		ModCandidateImpl bMod = createMod(ModMetadataBuilder.create("b", "1.0.0"));
 
 		List<ModCandidateImpl> modCandidates = new ArrayList<>();
 		discoverMod(modCandidates, aMod);
@@ -74,14 +76,14 @@ public class ModResolverTest {
 
 	@Test
 	public void testMultiVersionJiJ() throws ModResolutionException, VersionParsingException {
-		ModDependency depOnC = new ModDependencyImpl(ModDependency.Kind.DEPENDS, "c", Arrays.asList("*"));
-		ModDependency breakOnC = new ModDependencyImpl(ModDependency.Kind.BREAKS, "c", Arrays.asList("*"));
-		ModCandidateImpl aMod = createMod(MockV1ModMetadata.builder("a", "1.0.0")
-				.addNestedMod(MockV1ModMetadata.builder("aa", "1.0.0").addDependency(depOnC))
-				.addNestedMod(MockV1ModMetadata.builder("aa", "2.0.0").addDependency(breakOnC))
-				.addDependency(new ModDependencyImpl(ModDependency.Kind.DEPENDS, "aa", Arrays.asList("*"))));
-		ModCandidateImpl bMod = createMod(MockV1ModMetadata.builder("b", "1.0.0")
-				.addDependency(new ModDependencyImpl(ModDependency.Kind.DEPENDS, "a", Arrays.asList("*"))));
+		ModDependency depOnC = createDependency(ModDependency.Kind.DEPENDS, "c", "*");
+		ModDependency breakOnC = createDependency(ModDependency.Kind.BREAKS, "c", "*");
+		ModCandidateImpl aMod = createMod(ModMetadataBuilder.create("a", "1.0.0")
+				.addDependency(createDependency(ModDependency.Kind.DEPENDS, "aa", "*")),
+				ModMetadataBuilder.create("aa", "1.0.0").addDependency(depOnC),
+				ModMetadataBuilder.create("aa", "2.0.0").addDependency(breakOnC));
+		ModCandidateImpl bMod = createMod(ModMetadataBuilder.create("b", "1.0.0")
+				.addDependency(createDependency(ModDependency.Kind.DEPENDS, "a", "*")));
 
 		List<ModCandidateImpl> modCandidates = new ArrayList<>();
 		discoverMod(modCandidates, aMod);
@@ -92,9 +94,9 @@ public class ModResolverTest {
 	}
 
 	@Test
-	public void testDuplicateRootMods() {
-		ModCandidateImpl aMod = createMod(MockV1ModMetadata.builder("a", "1.0.0"));
-		ModCandidateImpl bMod = createMod(MockV1ModMetadata.builder("b", "1.0.0"));
+	public void testDuplicateRootMods() throws VersionParsingException {
+		ModCandidateImpl aMod = createMod(ModMetadataBuilder.create("a", "1.0.0"));
+		ModCandidateImpl bMod = createMod(ModMetadataBuilder.create("b", "1.0.0"));
 
 		List<ModCandidateImpl> modCandidates = new ArrayList<>();
 		discoverMod(modCandidates, aMod);
@@ -106,10 +108,10 @@ public class ModResolverTest {
 
 	@Test
 	public void testRootOverrides() throws ModResolutionException, VersionParsingException {
-		ModCandidateImpl aMod = createMod(MockV1ModMetadata.builder("a", "1.0.0")
-				.addNestedMod(MockV1ModMetadata.builder("aa", "2.0.0"))
-				.addDependency(new ModDependencyImpl(ModDependency.Kind.DEPENDS, "aa", Arrays.asList("*"))));
-		ModCandidateImpl aaMod = createMod(MockV1ModMetadata.builder("aa", "1.0.1"));
+		ModCandidateImpl aMod = createMod(ModMetadataBuilder.create("a", "1.0.0")
+				.addDependency(createDependency(ModDependency.Kind.DEPENDS, "aa", "*")),
+				ModMetadataBuilder.create("aa", "2.0.0"));
+		ModCandidateImpl aaMod = createMod(ModMetadataBuilder.create("aa", "1.0.1"));
 
 		List<ModCandidateImpl> modCandidates = new ArrayList<>();
 		discoverMod(modCandidates, aMod);
@@ -122,10 +124,10 @@ public class ModResolverTest {
 
 	@Test
 	public void testJiJOverrides() throws ModResolutionException, VersionParsingException {
-		ModCandidateImpl aMod = createMod(MockV1ModMetadata.builder("a", "1.0.0")
-				.addNestedMod(MockV1ModMetadata.builder("aa", "2.0.0"))
-				.addDependency(new ModDependencyImpl(ModDependency.Kind.DEPENDS, "aa", Arrays.asList(">=2"))));
-		ModCandidateImpl aaMod = createMod(MockV1ModMetadata.builder("aa", "1.0.0"));
+		ModCandidateImpl aMod = createMod(ModMetadataBuilder.create("a", "1.0.0")
+				.addDependency(createDependency(ModDependency.Kind.DEPENDS, "aa", ">=2")),
+				ModMetadataBuilder.create("aa", "2.0.0"));
+		ModCandidateImpl aaMod = createMod(ModMetadataBuilder.create("aa", "1.0.0"));
 
 		List<ModCandidateImpl> modCandidates = new ArrayList<>();
 		discoverMod(modCandidates, aMod);
@@ -138,10 +140,10 @@ public class ModResolverTest {
 
 	@Test
 	public void testDuplicateRootModsOfDiffVers() throws ModResolutionException, VersionParsingException {
-		ModCandidateImpl aMod = createMod(MockV1ModMetadata.builder("a", "1.0.0"));
-		ModCandidateImpl aMod2 = createMod(MockV1ModMetadata.builder("a", "2.0.0"));
-		ModCandidateImpl bMod = createMod(MockV1ModMetadata.builder("b", "1.0.0")
-				.addDependency(new ModDependencyImpl(ModDependency.Kind.DEPENDS, "a", Arrays.asList("*"))));
+		ModCandidateImpl aMod = createMod(ModMetadataBuilder.create("a", "1.0.0"));
+		ModCandidateImpl aMod2 = createMod(ModMetadataBuilder.create("a", "2.0.0"));
+		ModCandidateImpl bMod = createMod(ModMetadataBuilder.create("b", "1.0.0")
+				.addDependency(createDependency(ModDependency.Kind.DEPENDS, "a", "*")));
 
 		List<ModCandidateImpl> modCandidates = new ArrayList<>();
 		discoverMod(modCandidates, aMod);
@@ -155,10 +157,10 @@ public class ModResolverTest {
 
 	@Test
 	public void testDuplicateRootModsOfDiffVersLowestCompat() throws ModResolutionException, VersionParsingException {
-		ModCandidateImpl aMod = createMod(MockV1ModMetadata.builder("a", "1.0.0"));
-		ModCandidateImpl aMod2 = createMod(MockV1ModMetadata.builder("a", "2.0.0"));
-		ModCandidateImpl bMod = createMod(MockV1ModMetadata.builder("b", "1.0.0")
-				.addDependency(new ModDependencyImpl(ModDependency.Kind.BREAKS, "a", Arrays.asList(">=2.0.0"))));
+		ModCandidateImpl aMod = createMod(ModMetadataBuilder.create("a", "1.0.0"));
+		ModCandidateImpl aMod2 = createMod(ModMetadataBuilder.create("a", "2.0.0"));
+		ModCandidateImpl bMod = createMod(ModMetadataBuilder.create("b", "1.0.0")
+				.addDependency(createDependency(ModDependency.Kind.BREAKS, "a", ">=2.0.0")));
 
 		List<ModCandidateImpl> modCandidates = new ArrayList<>();
 		discoverMod(modCandidates, aMod);
@@ -173,8 +175,8 @@ public class ModResolverTest {
 	@Test
 	public void testProvidedOverride() throws ModResolutionException, VersionParsingException {
 		// Same Version
-		ModCandidateImpl faker1 = createMod(MockV1ModMetadata.builder("faker", "1.0.0").addProvides("a"));
-		ModCandidateImpl aMod1 = createMod(MockV1ModMetadata.builder("a", "1.0.0"));
+		ModCandidateImpl faker1 = createMod(ModMetadataBuilder.create("faker", "1.0.0").addProvidedMod("a", null, true));
+		ModCandidateImpl aMod1 = createMod(ModMetadataBuilder.create("a", "1.0.0"));
 
 		List<ModCandidateImpl> modCandidates = new ArrayList<>();
 		discoverMod(modCandidates, faker1);
@@ -186,8 +188,8 @@ public class ModResolverTest {
 		Assertions.assertTrue(solution.getContainer("a").getOriginUrl().toString().endsWith("faker.jar"));
 
 		// Provided greater version
-		ModCandidateImpl faker2 = createMod(MockV1ModMetadata.builder("faker", "2.0.0").addProvides("a"));
-		ModCandidateImpl aMod2 = createMod(MockV1ModMetadata.builder("a", "1.0.0"));
+		ModCandidateImpl faker2 = createMod(ModMetadataBuilder.create("faker", "2.0.0").addProvidedMod("a", null, true));
+		ModCandidateImpl aMod2 = createMod(ModMetadataBuilder.create("a", "1.0.0"));
 
 		modCandidates = new ArrayList<>();
 		discoverMod(modCandidates, faker2);
@@ -199,8 +201,8 @@ public class ModResolverTest {
 		Assertions.assertTrue(solution.getContainer("a").getOriginUrl().toString().endsWith("faker.jar"));
 
 		// Provided lesser version
-		ModCandidateImpl faker3 = createMod(MockV1ModMetadata.builder("faker", "1.0.0").addProvides("a"));
-		ModCandidateImpl aMod3 = createMod(MockV1ModMetadata.builder("a", "2.0.0"));
+		ModCandidateImpl faker3 = createMod(ModMetadataBuilder.create("faker", "1.0.0").addProvidedMod("a", null, true));
+		ModCandidateImpl aMod3 = createMod(ModMetadataBuilder.create("a", "2.0.0"));
 
 		modCandidates = new ArrayList<>();
 		discoverMod(modCandidates, faker3);
@@ -212,10 +214,10 @@ public class ModResolverTest {
 		Assertions.assertTrue(solution.getContainer("a").getOriginUrl().toString().endsWith("faker.jar"));
 
 		// Provided conflicting version
-		ModCandidateImpl faker4 = createMod(MockV1ModMetadata.builder("faker", "1.0.0").addProvides("a")
-				.addDependency(new ModDependencyImpl(ModDependency.Kind.BREAKS, "b", Collections.singletonList("*"))));
-		ModCandidateImpl aMod4 = createMod(MockV1ModMetadata.builder("a", "2.0.0"));
-		ModCandidateImpl bMod = createMod(MockV1ModMetadata.builder("b", "1.0.0"));
+		ModCandidateImpl faker4 = createMod(ModMetadataBuilder.create("faker", "1.0.0").addProvidedMod("a", null, true)
+				.addDependency(createDependency(ModDependency.Kind.BREAKS, "b", "*")));
+		ModCandidateImpl aMod4 = createMod(ModMetadataBuilder.create("a", "2.0.0"));
+		ModCandidateImpl bMod = createMod(ModMetadataBuilder.create("b", "1.0.0"));
 
 		modCandidates = new ArrayList<>();
 		discoverMod(modCandidates, faker4);
@@ -228,15 +230,15 @@ public class ModResolverTest {
 
 	@Test
 	public void testOptionalJiJChangingModList() throws ModResolutionException, VersionParsingException {
-		ModCandidateImpl aMod = createMod(MockV1ModMetadata.builder("a", "1.0.0")
-				.addNestedMod(MockV1ModMetadata.builder("aa", "2.0.0")
-						.addDependency(new ModDependencyImpl(ModDependency.Kind.DEPENDS, "dd", Arrays.asList("1.x")))));
-		ModCandidateImpl bMod = createMod(MockV1ModMetadata.builder("b", "2.0.0"));
-		ModCandidateImpl cMod = createMod(MockV1ModMetadata.builder("c", "1.0.0")
-				.addNestedMod(MockV1ModMetadata.builder("cc", "1.0.0")));
-		ModCandidateImpl dMod = createMod(MockV1ModMetadata.builder("d", "1.0.0")
-				.addNestedMod(MockV1ModMetadata.builder("dd", "2.0.0"))
-				.addNestedMod(MockV1ModMetadata.builder("dd", "1.0.0")));
+		ModCandidateImpl aMod = createMod(ModMetadataBuilder.create("a", "1.0.0"),
+				ModMetadataBuilder.create("aa", "2.0.0")
+				.addDependency(createDependency(ModDependency.Kind.DEPENDS, "dd", "1.x")));
+		ModCandidateImpl bMod = createMod(ModMetadataBuilder.create("b", "2.0.0"));
+		ModCandidateImpl cMod = createMod(ModMetadataBuilder.create("c", "1.0.0"),
+				ModMetadataBuilder.create("cc", "1.0.0"));
+		ModCandidateImpl dMod = createMod(ModMetadataBuilder.create("d", "1.0.0"),
+				ModMetadataBuilder.create("dd", "2.0.0"),
+				ModMetadataBuilder.create("dd", "1.0.0"));
 
 		List<ModCandidateImpl> modCandidates = new ArrayList<>();
 		discoverMod(modCandidates, aMod);
@@ -249,14 +251,14 @@ public class ModResolverTest {
 		Assertions.assertEquals(Version.parse("1.0.0"), solution.getVersion("dd"));
 
 		// Remake mods without the dependency
-		aMod = createMod(MockV1ModMetadata.builder("a", "1.0.0")
-				.addNestedMod(MockV1ModMetadata.builder("aa", "2.0.0")));
-		bMod = createMod(MockV1ModMetadata.builder("b", "2.0.0"));
-		cMod = createMod(MockV1ModMetadata.builder("c", "1.0.0")
-				.addNestedMod(MockV1ModMetadata.builder("cc", "1.0.0")));
-		dMod = createMod(MockV1ModMetadata.builder("d", "1.0.0")
-				.addNestedMod(MockV1ModMetadata.builder("dd", "2.0.0"))
-				.addNestedMod(MockV1ModMetadata.builder("dd", "1.0.0")));
+		aMod = createMod(ModMetadataBuilder.create("a", "1.0.0"),
+				ModMetadataBuilder.create("aa", "2.0.0"));
+		bMod = createMod(ModMetadataBuilder.create("b", "2.0.0"));
+		cMod = createMod(ModMetadataBuilder.create("c", "1.0.0"),
+				ModMetadataBuilder.create("cc", "1.0.0"));
+		dMod = createMod(ModMetadataBuilder.create("d", "1.0.0"),
+				ModMetadataBuilder.create("dd", "2.0.0"),
+				ModMetadataBuilder.create("dd", "1.0.0"));
 
 		modCandidates = new ArrayList<>();
 		discoverMod(modCandidates, aMod);
@@ -271,18 +273,12 @@ public class ModResolverTest {
 
 	@Test
 	public void testCircular() throws ModResolutionException, VersionParsingException {
-		ModCandidateImpl aMod = createMod(
-				MockV1ModMetadata.builder("a", "1.0.0")
-						.addDependency(new ModDependencyImpl(ModDependency.Kind.DEPENDS, "b", Arrays.asList("*")))
-		);
-		ModCandidateImpl bMod = createMod(
-				MockV1ModMetadata.builder("b", "1.0.0")
-						.addDependency(new ModDependencyImpl(ModDependency.Kind.DEPENDS, "c", Arrays.asList("*")))
-		);
-		ModCandidateImpl cMod = createMod(
-				MockV1ModMetadata.builder("c", "1.0.0")
-						.addDependency(new ModDependencyImpl(ModDependency.Kind.DEPENDS, "a", Arrays.asList("*")))
-		);
+		ModCandidateImpl aMod = createMod(ModMetadataBuilder.create("a", "1.0.0")
+				.addDependency(createDependency(ModDependency.Kind.DEPENDS, "b", "*")));
+		ModCandidateImpl bMod = createMod(ModMetadataBuilder.create("b", "1.0.0")
+				.addDependency(createDependency(ModDependency.Kind.DEPENDS, "c", "*")));
+		ModCandidateImpl cMod = createMod(ModMetadataBuilder.create("c", "1.0.0")
+				.addDependency(createDependency(ModDependency.Kind.DEPENDS, "a", "*")));
 
 		List<ModCandidateImpl> modCandidates = new ArrayList<>();
 		discoverMod(modCandidates, aMod);
@@ -294,7 +290,12 @@ public class ModResolverTest {
 	}
 
 	private static Solution solveMods(List<ModCandidateImpl> modCandidates) throws ModResolutionException {
-		modCandidates = ModResolver.resolve(modCandidates, EnvType.CLIENT, Collections.emptyMap());
+		ResolutionContext context = new ResolutionContext(modCandidates,
+				EnvType.CLIENT, new HashMap<>(),
+				Collections.emptyMap(),
+				(mods, phase, c) -> { });
+
+		modCandidates = ModResolver.resolve(context);
 
 		// See net.fabricmc.loader.impl.FabricLoaderImpl#setup
 		List<ModContainerImpl> modContainers = modCandidates.stream()
@@ -315,31 +316,53 @@ public class ModResolverTest {
 		return new Solution(modContainers, modCandidates);
 	}
 
-	private static ModCandidateImpl createMod(MockV1ModMetadata.Builder builder) {
-		return createMod(builder, true);
+	private static ModCandidateImpl createMod(ModMetadataBuilder builder) {
+		return createMod(builder, true, Collections.emptyMap());
 	}
 
-	private static ModCandidateImpl createMod(MockV1ModMetadata.Builder builder, boolean isRoot) {
-		LoaderModMetadata metadata = builder.build();
-		Collection<ModCandidateImpl> nested = builder.getNestedMods().stream()
-				.map(nestedBuilder -> createMod(nestedBuilder, false))
-				.collect(Collectors.toList());
+	private static ModCandidateImpl createMod(ModMetadataBuilder builder, ModMetadataBuilder... nestedBuilders) {
+		return createMod(builder, true, Collections.singletonMap(builder, Arrays.asList(nestedBuilders)));
+	}
+
+	private static ModCandidateImpl createMod(ModMetadataBuilder builder, boolean isRoot, Map<ModMetadataBuilder, List<ModMetadataBuilder>> nestedBuilderMap) {
+		LoaderModMetadata metadata = (LoaderModMetadata) builder.build();
+		List<ModCandidateImpl> nestedCandidates;
+		Collection<ModMetadataBuilder> nestedBuilders = nestedBuilderMap.get(builder);
+
+		if (nestedBuilders == null) {
+			nestedCandidates = Collections.emptyList();
+		} else {
+			nestedCandidates = new ArrayList<>(nestedBuilders.size());
+
+			for (ModMetadataBuilder nestedBuilder : nestedBuilders) {
+				nestedCandidates.add(createMod(nestedBuilder, false, nestedBuilderMap));
+			}
+		}
 
 		ModCandidateImpl mod = ModCandidateImpl.createPlain(
 				isRoot ? Collections.singletonList(Paths.get(metadata.getId() + ".jar")) : null,
-				metadata, false, nested);
+						metadata, false, nestedCandidates);
 
-		for (ModCandidateImpl modCandidate : nested) {
+		for (ModCandidateImpl modCandidate : nestedCandidates) {
 			modCandidate.addParent(mod);
 		}
 
 		return mod;
 	}
 
+	private static ModDependency createDependency(ModDependency.Kind kind,
+			String modId, String versionPredicate) {
+		try {
+			return ModDependencyBuilder.create(kind, modId).addVersion(versionPredicate).build();
+		} catch (VersionParsingException e) {
+			throw new RuntimeException(e);
+		}
+	}
+
 	private static void discoverMod(List<ModCandidateImpl> mods, ModCandidateImpl modCandidate) {
 		mods.add(modCandidate);
 
-		for (ModCandidateImpl nestedMod : modCandidate.getNestedMods()) {
+		for (ModCandidateImpl nestedMod : modCandidate.getContainedMods()) {
 			discoverMod(mods, nestedMod);
 		}
 	}
@@ -349,7 +372,7 @@ public class ModResolverTest {
 
 		boolean[] lastItemOfNestLevel = new boolean[mods.size()];
 		List<ModCandidateImpl> topLevelMods = mods.stream()
-				.filter(mod -> mod.getParentMods().isEmpty())
+				.filter(mod -> mod.getContainingMods().isEmpty())
 				.collect(Collectors.toList());
 		int topLevelModsCount = topLevelMods.size();
 
@@ -379,7 +402,7 @@ public class ModResolverTest {
 		log.append(' ');
 		log.append(mod.getVersion().getFriendlyString());
 
-		List<ModCandidateImpl> nestedMods = new ArrayList<>(mod.getNestedMods());
+		List<ModCandidateImpl> nestedMods = new ArrayList<>(mod.getContainedMods());
 		nestedMods.sort(Comparator.comparing(nestedMod -> nestedMod.getMetadata().getId()));
 
 		if (!nestedMods.isEmpty()) {

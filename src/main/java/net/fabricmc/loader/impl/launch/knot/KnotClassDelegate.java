@@ -26,6 +26,7 @@ import java.net.JarURLConnection;
 import java.net.MalformedURLException;
 import java.net.URL;
 import java.net.URLConnection;
+import java.nio.ByteBuffer;
 import java.nio.file.FileSystemNotFoundException;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
@@ -226,7 +227,7 @@ final class KnotClassDelegate<T extends ClassLoader & ClassLoaderAccess> impleme
 			Class<?> c = classLoader.findLoadedClassFwd(name);
 
 			if (c == null) {
-				if (name.startsWith("java.")) { // fast path for java.** (can only be loaded by the platform CL anyway)
+				if (isKnownPlatformClass(name)) { // fast path for known platform classes
 					c = PLATFORM_CLASS_LOADER.loadClass(name);
 				} else {
 					c = tryLoadClass(name, false); // try local load
@@ -268,6 +269,11 @@ final class KnotClassDelegate<T extends ClassLoader & ClassLoaderAccess> impleme
 
 			return c;
 		}
+	}
+
+	private static boolean isKnownPlatformClass(String name) {
+		return name.startsWith("java.") // java.** can only be loaded by the platform cl
+				|| name.startsWith("javax.swing."); // important for error gui
 	}
 
 	/**
@@ -335,9 +341,12 @@ final class KnotClassDelegate<T extends ClassLoader & ClassLoaderAccess> impleme
 		}
 
 		byte[] input = getPostMixinClassByteArray(name, allowFromParent);
-		if (input == null) return null;
 
-		// The class we're currently loading could have been loaded already during Mixin initialization triggered by `getPostMixinClassByteArray`.
+		if (input == null) {
+			return null;
+		}
+
+		// The class we're currently loading could have been loaded already during reentrant class loading while transforming.
 		// If this is the case, we want to return the instance that was already defined to avoid attempting a duplicate definition.
 		Class<?> existingClass = classLoader.findLoadedClassFwd(name);
 
@@ -366,7 +375,7 @@ final class KnotClassDelegate<T extends ClassLoader & ClassLoaderAccess> impleme
 			}
 		}
 
-		return classLoader.defineClassFwd(name, input, 0, input.length, metadata.codeSource);
+		return classLoader.defineClassFwd(name, ByteBuffer.wrap(input), metadata.codeSource);
 	}
 
 	private Metadata getMetadata(String name) {
@@ -551,7 +560,7 @@ final class KnotClassDelegate<T extends ClassLoader & ClassLoaderAccess> impleme
 
 		Object getClassLoadingLockFwd(String name);
 		Class<?> findLoadedClassFwd(String name);
-		Class<?> defineClassFwd(String name, byte[] b, int off, int len, CodeSource cs);
+		Class<?> defineClassFwd(String name, ByteBuffer data, CodeSource cs);
 		void resolveClassFwd(Class<?> cls);
 	}
 

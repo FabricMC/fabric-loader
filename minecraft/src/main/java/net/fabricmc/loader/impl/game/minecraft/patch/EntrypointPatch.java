@@ -63,7 +63,7 @@ public class EntrypointPatch extends GamePatch {
 	@Override
 	public void process(FabricLauncher launcher, Function<String, ClassNode> classSource, Consumer<ClassNode> classEmitter) {
 		EnvType type = launcher.getEnvironmentType();
-		String entrypoint = launcher.getEntrypoint();
+		String entrypoint = gameProvider.getEntrypoint();
 		Version gameVersion = getGameVersion();
 
 		if (!entrypoint.startsWith("net.minecraft.") && !entrypoint.startsWith("com.mojang.")) {
