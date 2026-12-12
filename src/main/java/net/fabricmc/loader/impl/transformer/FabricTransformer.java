@@ -42,36 +42,38 @@ public final class FabricTransformer {
 		}
 
 		ClassReader classReader = new ClassReader(bytes);
-		ClassWriter classWriter = new ClassWriter(classReader, 0);
-		ClassVisitor visitor = classWriter;
-		int visitorCount = 0;
-
-		if (applyClassTweaker) {
-			visitor = FabricLoaderImpl.INSTANCE.getClassTweaker().createClassVisitor(FabricLoaderImpl.ASM_VERSION, visitor, null); // TODO: generated classes?
-			visitorCount++;
-		}
-
-		if (transformAccess) {
-			visitor = new PackageAccessFixer(FabricLoaderImpl.ASM_VERSION, visitor);
-			visitorCount++;
-		}
+		EnvironmentStrippingData stripData = null;
 
 		if (environmentStrip) {
-			EnvironmentStrippingData stripData = new EnvironmentStrippingData(FabricLoaderImpl.ASM_VERSION, envType.toString());
+			stripData = new EnvironmentStrippingData(FabricLoaderImpl.ASM_VERSION, envType.toString());
 			classReader.accept(stripData, ClassReader.SKIP_CODE | ClassReader.SKIP_FRAMES);
 
 			if (stripData.stripEntireClass()) {
 				throw new RuntimeException("Cannot load class " + name + " in environment type " + envType);
 			}
 
-			if (!stripData.isEmpty()) {
-				visitor = new ClassStripper(FabricLoaderImpl.ASM_VERSION, visitor, stripData.getStripInterfaces(), stripData.getStripFields(), stripData.getStripMethods());
-				visitorCount++;
+			if (stripData.isEmpty()) {
+				stripData = null;
 			}
 		}
 
-		if (visitorCount <= 0) {
+		if (stripData == null && !transformAccess && !applyClassTweaker) {
 			return bytes;
+		}
+
+		ClassWriter classWriter = new ClassWriter(classReader, 0);
+		ClassVisitor visitor = classWriter;
+
+		if (applyClassTweaker) {
+			visitor = FabricLoaderImpl.INSTANCE.getClassTweaker().createClassVisitor(FabricLoaderImpl.ASM_VERSION, visitor, null); // TODO: generated classes?
+		}
+
+		if (transformAccess) {
+			visitor = new PackageAccessFixer(FabricLoaderImpl.ASM_VERSION, visitor);
+		}
+
+		if (stripData != null) {
+			visitor = new ClassStripper(FabricLoaderImpl.ASM_VERSION, visitor, stripData.getStripInterfaces(), stripData.getStripFields(), stripData.getStripMethods());
 		}
 
 		classReader.accept(visitor, 0);

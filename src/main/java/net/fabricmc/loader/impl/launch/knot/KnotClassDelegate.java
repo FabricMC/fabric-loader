@@ -16,7 +16,6 @@
 
 package net.fabricmc.loader.impl.launch.knot;
 
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
@@ -34,6 +33,7 @@ import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.security.CodeSource;
 import java.security.cert.Certificate;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
@@ -66,6 +66,8 @@ import net.fabricmc.loader.impl.util.log.Log;
 import net.fabricmc.loader.impl.util.log.LogCategory;
 
 final class KnotClassDelegate<T extends ClassLoader & ClassLoaderAccess> implements KnotClassLoaderInterface {
+	private static final int DEFAULT_CLASS_BUFFER_SIZE = 8192;
+	private static final int MAX_INITIAL_CLASS_BUFFER_SIZE = 1024 * 1024;
 	private static final boolean LOG_CLASS_LOAD = SystemProperties.isSet(SystemProperties.DEBUG_LOG_CLASS_LOAD);
 	private static final boolean LOG_CLASS_LOAD_ERRORS = LOG_CLASS_LOAD || SystemProperties.isSet(SystemProperties.DEBUG_LOG_CLASS_LOAD_ERRORS);
 	private static final boolean LOG_TRANSFORM_ERRORS = SystemProperties.isSet(SystemProperties.DEBUG_LOG_TRANSFORM_ERRORS);
@@ -507,16 +509,35 @@ final class KnotClassDelegate<T extends ClassLoader & ClassLoaderAccess> impleme
 		}
 
 		try (InputStream inputStream = url.openStream()) {
-			int a = inputStream.available();
-			ByteArrayOutputStream outputStream = new ByteArrayOutputStream(a < 32 ? 32768 : a);
-			byte[] buffer = new byte[8192];
-			int len;
+			return readClassBytes(inputStream);
+		}
+	}
 
-			while ((len = inputStream.read(buffer)) > 0) {
-				outputStream.write(buffer, 0, len);
+	// File and JAR streams usually report the exact size via available(),
+	// allowing us to read directly into the returned array without extra buffers
+	// or copies. Grow or trim the array if the estimate is incorrect.
+	private static byte[] readClassBytes(InputStream inputStream) throws IOException {
+		int available = inputStream.available();
+		int initialSize = available > 0 ? Math.min(available, MAX_INITIAL_CLASS_BUFFER_SIZE) : DEFAULT_CLASS_BUFFER_SIZE;
+		byte[] bytes = new byte[initialSize];
+		int offset = 0;
+
+		while (true) {
+			while (offset < bytes.length) {
+				int count = inputStream.read(bytes, offset, bytes.length - offset);
+				if (count < 0) return Arrays.copyOf(bytes, offset);
+
+				offset += count;
 			}
 
-			return outputStream.toByteArray();
+			// available() is only a hint. Check for EOF before growing the array.
+			int next = inputStream.read();
+			if (next < 0) return bytes;
+
+			long newLength = Math.max(DEFAULT_CLASS_BUFFER_SIZE, bytes.length * 2L);
+			bytes = Arrays.copyOf(bytes, (int) Math.min(Integer.MAX_VALUE, newLength));
+			bytes[offset] = (byte) next;
+			offset++;
 		}
 	}
 
