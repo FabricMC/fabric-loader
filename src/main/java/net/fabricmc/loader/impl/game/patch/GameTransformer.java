@@ -71,8 +71,10 @@ public class GameTransformer {
 
 			final Function<String, ClassNode> classSource = name -> {
 				// Reuse previously patched classes if available
-				if (patchedClassNodes.containsKey(name)) {
-					return patchedClassNodes.get(name);
+				ClassNode node = patchedClassNodes.get(name.replace('.', '/'));
+
+				if (node != null) {
+					return node;
 				}
 
 				return readClassNode(cp, name);
@@ -94,12 +96,6 @@ public class GameTransformer {
 	}
 
 	private ClassNode readClassNode(SimpleClassPath classpath, String name) {
-		byte[] data = patchedClasses.get(name);
-
-		if (data != null) {
-			return readClass(new ClassReader(data));
-		}
-
 		try {
 			CpEntry entry = classpath.getEntry(LoaderUtil.getClassFileName(name));
 			if (entry == null) return null;
