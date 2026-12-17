@@ -8,6 +8,7 @@
   "contact": {
     "homepage": "https://fabricmc.net",
     "irc": "ircs://irc.esper.net:6697/fabric",
+    "discord": "https://discord.fabricmc.net",
     "issues": "https://github.com/FabricMC/fabric-loader/issues",
     "sources": "https://github.com/FabricMC/fabric-loader"
   },
