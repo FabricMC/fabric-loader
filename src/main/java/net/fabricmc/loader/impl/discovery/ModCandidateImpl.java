@@ -267,13 +267,16 @@ public final class ModCandidateImpl implements DomainObject.Mod {
 
 	private long hashOf(Path path) throws IOException {
 		CRC32 crc = new CRC32();
+
 		try (InputStream in = Files.newInputStream(path)) {
 			byte[] buffer = new byte[8192];
 			int read;
+
 			while ((read = in.read(buffer)) != -1) {
 				crc.update(buffer, 0, read);
 			}
 		}
+
 		return crc.getValue();
 	}
 
