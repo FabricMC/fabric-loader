@@ -18,6 +18,7 @@ package net.fabricmc.loader.impl.discovery;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.lang.ref.SoftReference;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
@@ -29,6 +30,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.regex.Pattern;
+import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipInputStream;
@@ -227,7 +229,7 @@ public final class ModCandidateImpl implements DomainObject.Mod {
 				ret = outputDir.resolve(getDefaultFileName());
 
 				if (Files.exists(ret)) {
-					if (Files.size(ret) == getSize(hash)) {
+					if (matchesHash(ret, hash)) { // verify contents (CRC32 + size)
 						return ret;
 					} else {
 						Files.deleteIfExists(ret);
@@ -236,13 +238,43 @@ public final class ModCandidateImpl implements DomainObject.Mod {
 			}
 
 			copyToFile(ret);
+
+			// make sure the new copy was written correctly
+			if (!matchesHash(ret, hash)) {
+				throw new IOException("Corrupted copy: " + ret);
+			}
 		} catch (Throwable t) {
-			if (ret != null) Files.deleteIfExists(ret);
+			if (ret != null) {
+				try {
+					Files.deleteIfExists(ret);
+				} catch (IOException e) {
+					t.addSuppressed(e); // keep the original error
+				}
+			}
 
 			throw t;
 		}
 
 		return ret;
+	}
+
+	private boolean matchesHash(Path path, long expected) throws IOException {
+		long size = Files.size(path);
+		if (size != (expected & 0xFFFFFFFFL)) return false; // cheap check first
+
+		return (hashOf(path) << 32 | size) == expected;
+	}
+
+	private long hashOf(Path path) throws IOException {
+		CRC32 crc = new CRC32();
+		try (InputStream in = Files.newInputStream(path)) {
+			byte[] buffer = new byte[8192];
+			int read;
+			while ((read = in.read(buffer)) != -1) {
+				crc.update(buffer, 0, read);
+			}
+		}
+		return crc.getValue();
 	}
 
 	String getDefaultFileName() {
