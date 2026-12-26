@@ -21,6 +21,7 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Queue;
 import java.util.Set;
 
@@ -124,7 +125,7 @@ public class MixinIntermediaryDevRemapper extends MixinRemapper {
 				String unmapOwner = unmap(owner);
 				String unmapDesc = unmapDesc(desc);
 
-				if (!unmapOwner.equals(owner) || !unmapDesc.equals(desc)) {
+				if (!unmapOwner.equals(owner) || !Objects.equals(unmapDesc, desc)) {
 					return mapMethodName(unmapOwner, name, unmapDesc);
 				} else {
 					// take advantage of the fact allPossibleClassNames
@@ -197,7 +198,7 @@ public class MixinIntermediaryDevRemapper extends MixinRemapper {
 				String unmapOwner = unmap(owner);
 				String unmapDesc = unmapDesc(desc);
 
-				if (!unmapOwner.equals(owner) || !unmapDesc.equals(desc)) {
+				if (!unmapOwner.equals(owner) || !Objects.equals(unmapDesc, desc)) {
 					return mapFieldName(unmapOwner, name, unmapDesc);
 				} else {
 					// take advantage of the fact allPossibleClassNames

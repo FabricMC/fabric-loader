@@ -55,11 +55,11 @@ public class MixinRemapper implements IRemapper {
 
 	@Override
 	public String mapDesc(String desc) {
-		return mappings.mapDesc(desc, fromId, toId);
+		return desc == null ? null : mappings.mapDesc(desc, fromId, toId);
 	}
 
 	@Override
 	public String unmapDesc(String desc) {
-		return mappings.mapDesc(desc, toId, fromId);
+		return desc == null ? null : mappings.mapDesc(desc, toId, fromId);
 	}
 }
