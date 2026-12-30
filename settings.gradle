@@ -4,6 +4,7 @@ pluginManagement {
 			url = "https://maven.fabricmc.net"
 			name = "FabricMC"
 		}
+		mavenCentral()
 		gradlePluginPortal()
 	}
 }
@@ -14,10 +15,11 @@ plugins {
 
 rootProject.name='fabric-loader'
 
-if (!JavaVersion.current().isCompatibleWith(JavaVersion.VERSION_21)) {
-	throw new UnsupportedOperationException("Fabric Loader requires Java 21+ to build.")
+if (!JavaVersion.current().isCompatibleWith(JavaVersion.VERSION_25)) {
+	throw new UnsupportedOperationException("Fabric Loader requires Java 25+ to build.")
 }
 
 include "minecraft"
 include "junit"
 include "minecraft:minecraft-test"
+include "minecraft:minecraft-test-no-remap"

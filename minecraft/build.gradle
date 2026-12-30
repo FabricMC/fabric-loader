@@ -20,7 +20,7 @@ dependencies {
 	//implementation 'net.sf.jopt-simple:jopt-simple:5.0.3'
 
 	// Unit testing for semver
-	implementation project(":").sourceSets.main.output
+	implementation rootProject.sourceSets.main.output
 	testImplementation('org.junit.jupiter:junit-jupiter:5.9.2')
 	testRuntimeOnly('org.junit.platform:junit-platform-launcher')
 	testImplementation('com.google.code.gson:gson:2.2.4')

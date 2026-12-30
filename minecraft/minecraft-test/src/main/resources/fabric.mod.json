@@ -10,6 +10,9 @@
     }
   ],
   "entrypoints": {
+    "fabric-client-gametest": [
+      "net.fabricmc.minecraft.test.ClientGameTest"
+    ],
     "main": [
       "net.fabricmc.minecraft.test.TestEntrypoint"
     ]

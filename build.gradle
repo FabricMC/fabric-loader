@@ -1,5 +1,4 @@
 import net.fabricmc.loom.build.nesting.JarNester
-import org.slf4j.LoggerFactory
 
 buildscript {
 	dependencies {
@@ -15,7 +14,7 @@ plugins {
 	id 'maven-publish'
 	id 'checkstyle'
 	id 'com.diffplug.spotless' version "8.0.0"
-	id 'fabric-loom' version '1.11-SNAPSHOT' apply false
+	id 'net.fabricmc.fabric-loom-remap' version '1.20.2' apply false
 	id 'com.gradleup.shadow' version '9.2.2'
 	id 'me.modmuss50.remotesign' version "0.5.0"
 }
@@ -217,7 +216,7 @@ tasks.register('fatJar', ShadowJar) {
 	def devFiles = project.configurations.development.files
 
 	doLast {
-		JarNester.nestJars(devFiles, archiveFile.get().asFile, LoggerFactory.getLogger("JiJ"))
+		JarNester.nestJars(devFiles, archiveFile.get().asFile)
 	}
 
 	outputs.upToDateWhen { false }

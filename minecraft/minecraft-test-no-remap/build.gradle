@@ -1,0 +1,37 @@
+apply plugin: "net.fabricmc.fabric-loom"
+
+loom.runs.configureEach {
+	generateRunConfig = true
+	systemProperties.put("fabric.debug.replaceVersion", "fabricloader:$version")
+}
+
+def minecraft_version = "26.4.1"
+def fabric_api_version = "0.170.1+${minecraft_version}"
+def fabricApiDependency = "net.fabricmc.fabric-api:fabric-api:${fabric_api_version}"
+
+dependencies {
+	minecraft "com.mojang:minecraft:${minecraft_version}"
+
+	implementation project(":minecraft")
+	implementation parent.sourceSets.main.output
+	implementation rootProject.sourceSets.main.output
+
+	implementation fabricApiDependency
+}
+
+configurations.productionRuntimeMods.transitive = false
+
+dependencies {
+	// Use Fabric's client game tests
+	productionRuntimeMods fabricApiDependency
+	productionRuntimeMods fabricApi.module("fabric-client-gametest-api-v1", fabric_api_version)
+}
+
+tasks.register('runProductionAutoTestClient', net.fabricmc.loom.task.prod.ClientProductionRunTask) {
+	classpath.setFrom rootProject.tasks.finalJar
+	classpath.from rootProject.configurations.installer
+	classpath.from configurations.minecraftTestClientRuntimeLibraries
+	classpath.from loom.minecraftProvider.minecraftClientJar
+
+	jvmArgs.add("-Dfabric.client.gametest")
+}

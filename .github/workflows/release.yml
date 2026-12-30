@@ -8,18 +8,27 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/setup-java@v3
+      - uses: actions/setup-java@v6
         with:
           distribution: 'temurin'
           java-version: '25'
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: FabricMC/fabric-action-scripts@v2
+      - uses: FabricMC/fabric-action-scripts@v3
         id: changelog
         with:
           context: changelog
           workflow_id: release.yml
+      - uses: ./.github/actions/setup-maven-central-mirror
+      - name: Install Maven SFTP host key
+        env:
+          MAVEN_SFTP_HOST_KEY: ${{ secrets.MAVEN_SFTP_HOST_KEY }}
+        run: |
+          : "${MAVEN_SFTP_HOST_KEY:?Set the MAVEN_SFTP_HOST_KEY Actions secret}"
+          install -d -m 700 "$HOME/.ssh"
+          umask 077
+          printf '%s\n' "$MAVEN_SFTP_HOST_KEY" >> "$HOME/.ssh/known_hosts"
       - run: ./gradlew checkVersion build publish github --stacktrace
         env:
           MAVEN_URL: ${{ secrets.MAVEN_URL }}
