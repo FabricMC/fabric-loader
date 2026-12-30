@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "minecraft-test-no-remap",
+  "version": "1.0.0",
+  "entrypoints": {
+    "fabric-client-gametest": [
+      "net.fabricmc.minecraft.test.ClientGameTest"
+    ]
+  }
+}
